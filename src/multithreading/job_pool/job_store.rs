@@ -3,6 +3,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
+pub type TaskID = String;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobState {
     Running,
@@ -20,7 +22,7 @@ pub enum WaitOutcome {
 
 #[derive(Clone)]
 pub struct JobStore {
-    inner: Arc<RwLock<HashMap<String, JobState>>>,
+    inner: Arc<RwLock<HashMap<TaskID, JobState>>>,
 }
 
 impl Default for JobStore {
@@ -36,7 +38,7 @@ impl JobStore {
         }
     }
 
-    pub async fn set(&self, id: String, state: JobState) {
+    pub async fn set(&self, id: TaskID, state: JobState) {
         let mut map = self.inner.write().await;
         map.insert(id, state);
     }
@@ -46,10 +48,30 @@ impl JobStore {
         map.get(id).cloned()
     }
 
-    pub async fn take_if_finished(&self, id: &str) -> Option<JobState> {
+    /// Removes and returns finished (`Completed` or `Failed`) jobs.
+    /// When `id` is `Some`, only that job is checked; when `None`, all finished jobs are drained sorted by `TaskID`.
+    pub async fn take_if_finished(&self, id: Option<&str>) -> Vec<(TaskID, JobState)> {
         let mut map = self.inner.write().await;
-        let finished = matches!(map.get(id), Some(s) if *s != JobState::Running);
-        if finished { map.remove(id) } else { None }
+        if let Some(id) = id {
+            let finished = matches!(map.get(id), Some(state) if *state != JobState::Running);
+            return if finished {
+                map.remove(id)
+                    .map(|state| vec![(id.to_string(), state)])
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+        }
+        let finished_ids: Vec<TaskID> = map
+            .iter()
+            .filter_map(|(id, state)| (*state != JobState::Running).then(|| id.clone()))
+            .collect();
+        let mut finished: Vec<(TaskID, JobState)> = finished_ids
+            .into_iter()
+            .filter_map(|id| map.remove(&id).map(|state| (id, state)))
+            .collect();
+        finished.sort_by(|a, b| a.0.cmp(&b.0));
+        finished
     }
 
     pub async fn wait_finished(&self, id: &str, timeout: Duration) -> WaitOutcome {
@@ -63,9 +85,9 @@ impl JobStore {
                     }
                 }
                 Some(_) => {
-                    return match self.take_if_finished(id).await {
-                        Some(JobState::Completed(out)) => WaitOutcome::Completed(out),
-                        Some(JobState::Failed(err)) => WaitOutcome::Failed(err),
+                    return match self.take_if_finished(Some(id)).await.into_iter().next() {
+                        Some((_, JobState::Completed(out))) => WaitOutcome::Completed(out),
+                        Some((_, JobState::Failed(err))) => WaitOutcome::Failed(err),
                         _ => WaitOutcome::NotFound,
                     };
                 }
@@ -105,16 +127,16 @@ mod tests {
             .await;
 
         assert_eq!(
-            store.take_if_finished("job-ok").await,
-            Some(JobState::Completed("output".into()))
+            store.take_if_finished(Some("job-ok")).await,
+            vec![("job-ok".into(), JobState::Completed("output".into()))]
         );
-        assert_eq!(store.take_if_finished("job-ok").await, None);
+        assert!(store.take_if_finished(Some("job-ok")).await.is_empty());
 
         assert_eq!(
-            store.take_if_finished("job-err").await,
-            Some(JobState::Failed("boom".into()))
+            store.take_if_finished(Some("job-err")).await,
+            vec![("job-err".into(), JobState::Failed("boom".into()))]
         );
-        assert_eq!(store.take_if_finished("job-err").await, None);
+        assert!(store.take_if_finished(Some("job-err")).await.is_empty());
     }
 
     #[tokio::test]
@@ -122,7 +144,7 @@ mod tests {
         let store = JobStore::new();
         store.set("job-run".into(), JobState::Running).await;
 
-        assert_eq!(store.take_if_finished("job-run").await, None);
+        assert!(store.take_if_finished(Some("job-run")).await.is_empty());
         assert_eq!(store.get("job-run").await, Some(JobState::Running));
     }
 
@@ -184,5 +206,31 @@ mod tests {
                 .await,
             WaitOutcome::NotFound
         );
+    }
+
+    #[tokio::test]
+    async fn take_if_finished_none_drains_completed_and_failed_and_leaves_running() {
+        let store = JobStore::new();
+        store.set("job-run".into(), JobState::Running).await;
+        store
+            .set("job-ok".into(), JobState::Completed("done".into()))
+            .await;
+        store
+            .set("job-err".into(), JobState::Failed("boom".into()))
+            .await;
+
+        let first = store.take_if_finished(None).await;
+        assert_eq!(
+            first,
+            vec![
+                ("job-err".into(), JobState::Failed("boom".into())),
+                ("job-ok".into(), JobState::Completed("done".into())),
+            ]
+        );
+
+        assert!(store.take_if_finished(None).await.is_empty());
+        assert_eq!(store.get("job-ok").await, None);
+        assert_eq!(store.get("job-err").await, None);
+        assert_eq!(store.get("job-run").await, Some(JobState::Running));
     }
 }

@@ -4,12 +4,14 @@ mod tool_dispatcher;
 
 pub use policy::{PermissionDecision, ToolExecutionPolicy, ToolPermissionMode};
 pub use signal_dispatcher::SignalDispatcher;
-pub use tool_dispatcher::{DEFAULT_JOB_CAPACITY, TOOL_WAIT_THRESHOLD, ToolDispatcher};
+pub use tool_dispatcher::{ToolDispatcher, DEFAULT_JOB_CAPACITY, TOOL_WAIT_THRESHOLD};
 
 use crate::agent::prompts::must_run_alone_message;
-use crate::agent::{Agent, AgentAction, AgentSignalInvocation, ModelCall, ToolInvocation};
+use crate::agent::{
+    Agent, AgentAction, AgentConversationEvent, AgentSignalInvocation, ModelCall, ToolInvocation,
+};
 use crate::core::{AgentResponse, AgentToolCall, ToolCall, ToolResult};
-use crate::multithreading::JobStore;
+use crate::multithreading::{JobState, JobStore};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -52,6 +54,21 @@ impl ToolExecutionEngine {
         self.tool_dispatcher.job_store()
     }
 
+    pub async fn take_finished_notifications(&self) -> Vec<String> {
+        self.job_store()
+            .take_if_finished(None)
+            .await
+            .into_iter()
+            .filter_map(|(job_id, state)| match state {
+                JobState::Completed(output) => {
+                    Some(format!("- Job `{job_id}` (completed):\n{output}"))
+                }
+                JobState::Failed(err) => Some(format!("- Job `{job_id}` (failed):\n{err}")),
+                JobState::Running => None,
+            })
+            .collect()
+    }
+
     pub async fn dispatch_tool_batch(&self, agent: &mut Agent, response: AgentResponse) {
         let calls = response.into_calls();
 
@@ -60,7 +77,9 @@ impl ToolExecutionEngine {
 
         let (results, final_answer) = self.execute_tool_batch(agent, &calls).await;
 
-        agent.session.add_tool_results(results);
+        agent
+            .session
+            .push_event(AgentConversationEvent::ToolResults(results));
         if let Some(value) = final_answer {
             agent.session.set_final_answer(value);
         }
@@ -86,7 +105,11 @@ impl ToolExecutionEngine {
                     .with_thinking_state(c.thinking_state())
             })
             .collect();
-        agent.session.add_tool_calls(session_calls);
+        agent
+            .session
+            .push_event(AgentConversationEvent::ToolCalls(
+                session_calls,
+            ));
     }
 
     async fn execute_tool_batch(
@@ -205,17 +228,17 @@ impl ToolExecutionEngine {
 mod tests {
     use super::*;
     use crate::agent::{
-        Agent, AgentBuilder, AgentEvent, AgentLoopControl, AgentSignal, AgentSignalContext,
-        AgentSignalOutcome, UpdateScratchpadSignal,
+        Agent, AgentBuilder, AgentConversationEvent, AgentEvent, AgentLoopControl, AgentSignal,
+        AgentSignalContext, AgentSignalOutcome, UpdateScratchpadSignal,
     };
-    use crate::core::{Capability, ConversationEvent, Model, ModelName, NoArgs, ToolMetaData, ToolSafety};
-    use crate::define_tool;
+    use crate::core::{Capability, Model, ModelName, NoArgs, ToolMetaData, ToolSafety};
     use crate::define_signal;
+    use crate::define_tool;
     use crate::tools::ToolError;
     use serde_json::json;
     use std::sync::{
-        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
     };
 
     struct Echo;
@@ -309,7 +332,7 @@ mod tests {
             .await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs[0].id, "call_1");
                 assert!(rs[0].result.starts_with("echo:"));
             }
@@ -333,10 +356,10 @@ mod tests {
             .session
             .events()
             .iter()
-            .find(|event| matches!(event, ConversationEvent::ToolResults(_)))
+            .find(|event| matches!(event, AgentConversationEvent::ToolResults(_)))
             .expect("tool result should exist");
         match result_event {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert!(rs[0].result.contains("requires approval"));
                 assert!(!rs[0].result.contains("executed dangerous command"));
             }
@@ -362,7 +385,7 @@ mod tests {
             .await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert!(rs[0].result.contains("executed dangerous command"));
             }
             other => panic!("expected ToolResults, got {other:?}"),
@@ -382,7 +405,7 @@ mod tests {
             .await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert!(rs[0].result.contains("Tool 'boom' failed"));
                 assert!(rs[0].result.contains("boom failed"));
             }
@@ -495,7 +518,7 @@ mod tests {
             .events()
             .iter()
             .find_map(|e| match e {
-                ConversationEvent::ToolCalls(c) => Some(c),
+                AgentConversationEvent::ToolCalls(c) => Some(c),
                 _ => None,
             })
             .expect("ToolCalls event present");
@@ -513,7 +536,7 @@ mod tests {
         engine.dispatch_tool_batch(&mut agent, response).await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs[0].id, "call_1");
                 assert!(rs[0].result.starts_with("echo:"));
                 assert_eq!(rs[1].id, "call_2");
@@ -556,7 +579,7 @@ mod tests {
         assert_eq!(sp.current_focus, "wiring the engine");
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs[0].id, "call_1");
                 assert_eq!(rs[0].result, "scratchpad updated successfully");
             }
@@ -585,7 +608,7 @@ mod tests {
         assert_eq!(agent.session.scratchpad, None);
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert!(rs[0].result.contains("Tool 'update_scratchpad' failed"));
                 assert!(rs[0].result.contains("invalid scratchpad"));
             }
@@ -680,7 +703,7 @@ mod tests {
             .await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs[0].id, "call_1");
                 assert!(rs[0].result.contains("Tool 'failing_sig' failed"));
                 assert!(rs[0].result.contains("signal bad input"));
@@ -778,7 +801,7 @@ mod tests {
 
         // Results returned in original call order [A, S, B]
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs.len(), 3);
                 assert_eq!(rs[0].id, "id_a");
                 assert_eq!(rs[0].name, "tool_a");
@@ -843,7 +866,7 @@ mod tests {
         );
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs.len(), 3);
                 assert_eq!(rs[0].id, "id_0");
                 assert!(rs[0].result.starts_with("echo:"));
@@ -851,11 +874,9 @@ mod tests {
                 assert_eq!(rs[1].id, "id_1");
                 assert_eq!(rs[1].name, "mutating_op");
                 assert!(rs[1].result.contains("Tool 'mutating_op' failed"));
-                assert!(
-                    rs[1]
-                        .result
-                        .contains("blocked by the current run permission policy")
-                );
+                assert!(rs[1]
+                    .result
+                    .contains("blocked by the current run permission policy"));
 
                 assert_eq!(rs[2].id, "id_2");
                 assert_eq!(rs[2].result, "scratchpad updated successfully");
@@ -876,7 +897,7 @@ mod tests {
         engine.dispatch_tool_batch(&mut agent, response).await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs.len(), 2);
                 assert_eq!(rs[0].id, "id_0");
                 assert!(rs[0].result.starts_with("echo:"));
@@ -963,7 +984,7 @@ mod tests {
             .await;
 
         let job_id = match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs[0].id, "call_slow");
                 assert_eq!(rs[0].name, "slow_op");
                 assert!(
@@ -991,7 +1012,7 @@ mod tests {
             .await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs[0].id, "call_wait_1");
                 assert_eq!(rs[0].name, "wait_job");
                 assert_eq!(
@@ -1014,10 +1035,10 @@ mod tests {
             .await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(
                     rs[0].result,
-                    format!("Job {job_id}: not found (unknown ID, or result already read).")
+                    format!("Job {job_id}: not found. Either the ID is wrong, or its result was already delivered via `<tasks_notifications>` — check there for the output.")
                 );
             }
             other => panic!("expected ToolResults, got {other:?}"),
@@ -1040,7 +1061,7 @@ mod tests {
         engine.dispatch_tool_batch(&mut agent, batch).await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs.len(), 2);
                 assert_eq!(rs[0].id, "call_echo");
                 assert!(rs[0].result.starts_with("echo:"));
@@ -1095,7 +1116,7 @@ mod tests {
         engine.dispatch_tool_batch(&mut agent, batch).await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs.len(), 2);
                 assert_eq!(rs[0].id, "call_panic");
                 assert!(
@@ -1135,17 +1156,15 @@ mod tests {
         engine.dispatch_tool_batch(&mut agent, batch).await;
 
         let job_id = match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs.len(), 4);
                 assert_eq!(rs[0].id, "c0");
                 assert_eq!(rs[0].result, "echo:{\"n\":1}");
 
                 assert_eq!(rs[1].id, "c1");
-                assert!(
-                    rs[1]
-                        .result
-                        .contains("Still running in the background after")
-                );
+                assert!(rs[1]
+                    .result
+                    .contains("Still running in the background after"));
 
                 assert_eq!(rs[2].id, "c2");
                 assert_eq!(rs[2].result, "scratchpad updated successfully");
@@ -1166,7 +1185,7 @@ mod tests {
             .await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs[0].result, format!("Job {job_id}: completed\neventual"));
             }
             other => panic!("expected ToolResults, got {other:?}"),
@@ -1196,7 +1215,7 @@ mod tests {
         );
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(rs.len(), 2);
                 assert_eq!(rs[0].id, "id_first");
                 assert_eq!(rs[0].result, "done:A");
@@ -1224,7 +1243,7 @@ mod tests {
             )
             .await;
         let id_turn1 = match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => extract_job_id(&rs[0].result),
+            AgentConversationEvent::ToolResults(rs) => extract_job_id(&rs[0].result),
             other => panic!("expected ToolResults, got {other:?}"),
         };
 
@@ -1235,7 +1254,7 @@ mod tests {
             )
             .await;
         let id_turn2 = match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => extract_job_id(&rs[0].result),
+            AgentConversationEvent::ToolResults(rs) => extract_job_id(&rs[0].result),
             other => panic!("expected ToolResults, got {other:?}"),
         };
 
@@ -1253,7 +1272,7 @@ mod tests {
             .await;
 
         match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => {
+            AgentConversationEvent::ToolResults(rs) => {
                 assert_eq!(
                     rs[0].result,
                     format!(
@@ -1288,7 +1307,7 @@ mod tests {
             )
             .await;
         let bg_id = match agent.session.events().last().unwrap() {
-            ConversationEvent::ToolResults(rs) => extract_job_id(&rs[0].result),
+            AgentConversationEvent::ToolResults(rs) => extract_job_id(&rs[0].result),
             other => panic!("expected ToolResults, got {other:?}"),
         };
 
@@ -1339,12 +1358,10 @@ mod tests {
 
         assert_eq!(partitioned.rejected.len(), 2);
         assert_eq!(partitioned.rejected[0].0, 1);
-        assert!(
-            partitioned.rejected[0]
-                .1
-                .result
-                .contains("must be called on its own")
-        );
+        assert!(partitioned.rejected[0]
+            .1
+            .result
+            .contains("must be called on its own"));
         assert_eq!(partitioned.rejected[1].0, 3);
         assert!(partitioned.rejected[1].1.result.contains("Unknown tool"));
     }
@@ -1378,11 +1395,9 @@ mod tests {
             &c,
             &mut agent,
         );
-        assert!(
-            pending_res
-                .result
-                .contains("Still running in the background after 1s. Job ID: job-3.")
-        );
+        assert!(pending_res
+            .result
+            .contains("Still running in the background after 1s. Job ID: job-3."));
     }
 
     #[tokio::test]
