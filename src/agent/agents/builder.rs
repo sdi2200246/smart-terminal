@@ -208,13 +208,10 @@ impl AgentBuilder {
             }
         };
 
-        let session = match self.session {
+        let mut session = match self.session {
             Some(saved) => {
                 let mut session = saved.with_steps(self.steps);
                 session.replace_initial_system_prompt(system_prompt);
-                if let Some(user_prompt) = self.user_prompt {
-                    session.push_event(AgentConversationEvent::User(user_prompt));
-                }
                 session
             }
             None => {
@@ -224,12 +221,12 @@ impl AgentBuilder {
                 if let Some(ctx) = self.context {
                     builder = builder.formatted_context(ctx);
                 }
-                if let Some(user_prompt) = self.user_prompt {
-                    builder = builder.user(user_prompt);
-                }
                 builder.build()
             }
         };
+        if let Some(user_prompt) = self.user_prompt {
+            session.push_event(AgentConversationEvent::User(user_prompt));
+        }
 
         Agent {
             action_space: self.action_space,
