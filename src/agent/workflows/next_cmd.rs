@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::agent::{AgentBuilder, AgentError, NextCommand, ReactLoop};
+use crate::agent::{AgentBuilder, NextCommand, ReactLoop};
 use crate::core::{Capability, Conversation, Interaction, LLMProvider, Memory, Model, ModelName};
 use crate::utils::FlatSchema;
 
@@ -25,7 +25,7 @@ impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P
         }
     }
 
-    pub async fn run(&mut self, input: impl Into<String>) -> Result<NextCommand, AgentError> {
+    pub async fn run(&mut self, input: impl Into<String>) -> NextCommand {
         let input = input.into();
 
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -42,7 +42,13 @@ impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P
         .with_user_prompt(user_prompt)
         .build();
 
-        let prediction: NextCommand = self.runner.run(&mut agent).await?;
+        let prediction = match self.runner.run::<NextCommand>(&mut agent).await {
+            Ok(prediction) => prediction,
+            Err(error) => {
+                tracing::warn!(error = %error, "next-cmd agent failed");
+                return NextCommand::faulted(error);
+            }
+        };
 
         if loaded {
             let entry = Interaction {
@@ -55,7 +61,7 @@ impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P
             }
         }
 
-        Ok(prediction)
+        prediction
     }
 }
 
@@ -183,7 +189,7 @@ mod tests {
         let runner = ReactLoop::new(provider);
 
         let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
-        let result = workflow.run("list files").await.unwrap();
+        let result = workflow.run("list files").await;
 
         assert_eq!(result.cmd, "ls -la");
         assert!(
@@ -204,7 +210,7 @@ mod tests {
 
         {
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
-            workflow.run("git st").await.unwrap();
+            workflow.run("git st").await;
         }
 
         let conv = memory.current().expect("conversation loaded");
@@ -228,7 +234,7 @@ mod tests {
 
         {
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
-            workflow.run("git df").await.unwrap();
+            workflow.run("git df").await;
         }
 
         let prompt = captured.lock().unwrap()[0].clone();
@@ -255,7 +261,7 @@ mod tests {
             let runner = ReactLoop::new(provider);
 
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
-            workflow.run("show files").await.unwrap();
+            workflow.run("show files").await;
         }
 
         let mut memory = NextCmdMemory::new(&memory_root);
@@ -263,5 +269,52 @@ mod tests {
         let conv = memory.current().unwrap();
         assert_eq!(conv.interactions.len(), 1);
         assert_eq!(conv.interactions[0].predicted_cmd, "ls");
+    }
+
+    #[derive(Clone)]
+    struct FailingProvider;
+
+    impl LLMProvider for FailingProvider {
+        async fn complete(
+            &self,
+            _request: AgentRequest<'_>,
+        ) -> Result<AgentResponse, ProviderError> {
+            Err(ProviderError::Protocol {
+                source: anyhow::anyhow!("boom"),
+            })
+        }
+
+        async fn complete_structured(
+            &self,
+            _session: &CoreAgentSession,
+            _schema: Value,
+        ) -> Result<Value, ProviderError> {
+            unreachable!("not called when complete fails")
+        }
+    }
+
+    #[tokio::test]
+    async fn returns_faulted_command_without_persisting_on_error() {
+        let tmp = TempDir::new().unwrap();
+        let mut memory = NextCmdMemory::new(tmp.path());
+        let cwd = env::current_dir().unwrap();
+        memory.register(&cwd).unwrap();
+
+        let runner = ReactLoop::new(FailingProvider);
+        let result = {
+            let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
+            workflow.run("git status").await
+        };
+
+        assert_eq!(result.cmd, "< agent failed >");
+        assert_eq!(result.man, "Domain error");
+        assert!(matches!(
+            result.scale,
+            crate::agent::Reversibility::Irreversible
+        ));
+        assert!(
+            memory.current().unwrap().interactions.is_empty(),
+            "failed run should not persist an interaction"
+        );
     }
 }

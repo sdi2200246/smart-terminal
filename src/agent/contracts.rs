@@ -23,6 +23,17 @@ pub struct NextCommand {
     pub scale: Reversibility,
 }
 
+impl NextCommand {
+    /// Builds a faulted prediction representing a failed `next-cmd` workflow run.
+    pub fn faulted(error: impl fmt::Display) -> Self {
+        Self {
+            cmd: "< agent failed >".to_string(),
+            man: error.to_string(),
+            scale: Reversibility::Irreversible,
+        }
+    }
+}
+
 impl fmt::Display for NextCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let json = serde_json::to_string_pretty(self).map_err(|_| fmt::Error)?;
@@ -90,5 +101,13 @@ mod tests {
             "report": "The working tree has no changes."
         });
         assert!(serde_json::from_value::<Report>(report_without_command).is_err());
+    }
+
+    #[test]
+    fn faulted_next_command_encodes_error_details() {
+        let faulted = NextCommand::faulted("Domain error");
+        assert_eq!(faulted.cmd, "< agent failed >");
+        assert_eq!(faulted.man, "Domain error");
+        assert!(matches!(faulted.scale, Reversibility::Irreversible));
     }
 }

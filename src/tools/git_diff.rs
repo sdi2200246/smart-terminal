@@ -6,6 +6,7 @@ use crate::core::Capability;
 
 define_tool! {
     pub struct GitDiffStaged;
+    guidance = "Call this tool when the user is preparing a commit, asking about staged changes, or when the next command depends on what is currently staged (such as writing a commit message).";
     /// Returns the staged changes (git diff --staged) of the current repository.
     fn git_diff_staged() -> Result<String, ToolError> {
         let output = Command::new("git")
