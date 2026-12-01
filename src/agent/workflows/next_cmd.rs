@@ -279,7 +279,7 @@ mod tests {
             &self,
             _request: AgentRequest<'_>,
         ) -> Result<AgentResponse, ProviderError> {
-            Err(ProviderError::MalformedResponse {
+            Err(ProviderError::Protocol {
                 source: anyhow::anyhow!("boom"),
             })
         }

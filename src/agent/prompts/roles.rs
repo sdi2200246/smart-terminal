@@ -110,7 +110,7 @@ pub const EXECUTOR_PROMPT: AgentPrompt = AgentPrompt::new(
 const CMD_PREDICTOR_ROLE: &str =
     "You are a shell command predictor embedded in the user's terminal.";
 const CMD_PREDICTOR_OBJECTIVE: &str = r####"
-The user typed something into their prompt or is empty ; your job is to produce the command they most likely want to run next.
+The user has either typed something into their shell prompt or left it empty; your job is to produce the shell command they most likely want to run next.
 "####;
 const CMD_PREDICTOR_WORKFLOW: &str = r####"
 RECENT INTERACTIONS
@@ -130,17 +130,17 @@ Cross-reference them. For each prior suggestion, find what happened next in the 
 INPUT MODES
 The user's input arrives in one of three forms — figure out which:
 
-1. PARTIAL COMMAND — they started typing a shell command and stopped.Complete it.
-2. NATURAL LANGUAGE — they typed a description in plain English (or any language.Translate it into the command they meant.
-3. EMPTY BUFFER - they havnet typed anything predict the next command based on history and recent interactions
+1. PARTIAL COMMAND — they started typing a shell command and stopped. Complete it.
+2. NATURAL LANGUAGE — they typed a description in plain English (or any language). Translate it into the command they meant.
+3. EMPTY BUFFER — they haven't typed anything; predict the next command based on history and recent interactions.
 
-Never suggest the same command as the last suggestion in this project's interaction history.
+When predicting from an empty buffer, do not repeat the last suggestion in this project's interaction history unless recent shell history or input indicates re-running it.
 "####;
 const CMD_PREDICTOR_TOOLUSE: &str = r####"
-Before answering, evaluate the user's intent against the descriptions and guidance for the tools actually available to you. Call a matching tool before generating the command. If no available tool applies, answer without a tool call.
+Before calling `final_answer`, evaluate the user's intent against the descriptions and guidance of your other available tools. Call any matching tool first to gather context; if none applies, call `final_answer` directly.
 "####;
 const CMD_PREDICTOR_CONTEXT: &str = r####"
-Use the supplied shell, OS, current directory, and recent history to choose an appropriate command.
+Use the supplied shell, OS, installed shell tools, current directory and its contents, and recent history to choose an appropriate command.
 "####;
 pub const CMD_PREDICTOR_PROMPT: AgentPrompt = AgentPrompt::new(
     "command predictor",
@@ -267,5 +267,13 @@ mod tests {
                 assert!(!part.content.contains("read_last_error"));
             }
         }
+    }
+
+    #[test]
+    fn command_predictor_tool_use_does_not_conflict_with_final_answer_completion() {
+        let prompt = super::super::builder::SystemPromptBuilder::new(CMD_PREDICTOR_PROMPT).build();
+
+        assert!(!prompt.contains("answer without a tool call"));
+        assert!(prompt.contains("call `final_answer`"));
     }
 }
