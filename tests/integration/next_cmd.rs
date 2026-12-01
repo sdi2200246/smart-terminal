@@ -33,10 +33,7 @@ async fn run_case<P: LLMProvider + Clone>(label: &str, input: &str, provider: P)
 
     let prediction = {
         let mut workflow = NextCmd::new(runner, &mut memory, TestToolProvider);
-        workflow
-            .run(input)
-            .await
-            .unwrap_or_else(|e| panic!("[{label}] workflow failed: {:?}", e))
+        workflow.run(input).await
     };
 
     println!("\n═══ {label} ═══");
@@ -45,6 +42,11 @@ async fn run_case<P: LLMProvider + Clone>(label: &str, input: &str, provider: P)
     println!("man:    {}", prediction.man);
     println!("scale:  {:?}", prediction.scale);
 
+    assert_ne!(
+        prediction.cmd, "< agent failed >",
+        "[{label}] workflow failed: {}",
+        prediction.man
+    );
     assert!(!prediction.cmd.is_empty(), "[{label}] cmd empty");
     assert!(!prediction.man.is_empty(), "[{label}] man empty");
 
@@ -80,10 +82,7 @@ async fn run_case_with_history<P: LLMProvider + Clone>(
 
     let prediction = {
         let mut workflow = NextCmd::new(runner, &mut memory, TestToolProvider);
-        workflow
-            .run(input)
-            .await
-            .unwrap_or_else(|e| panic!("[{label}] workflow failed: {:?}", e))
+        workflow.run(input).await
     };
 
     println!("\n═══ {label} ═══");
@@ -91,6 +90,12 @@ async fn run_case_with_history<P: LLMProvider + Clone>(
     println!("input:  {}", input);
     println!("cmd:    {}", prediction.cmd);
     println!("man:    {}", prediction.man);
+
+    assert_ne!(
+        prediction.cmd, "< agent failed >",
+        "[{label}] workflow failed: {}",
+        prediction.man
+    );
 
     drop(tmp);
     prediction

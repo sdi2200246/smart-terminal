@@ -1,4 +1,4 @@
-use crate::agent::{NextCmd, NextCommand, ReactLoop, Reversibility, ToolPermissionMode};
+use crate::agent::{NextCmd, ReactLoop, ToolPermissionMode};
 use crate::cli::{CliToolProvider, NextCmdArgs, Presenter};
 use crate::core::Memory;
 use crate::persistence::NextCmdMemory;
@@ -17,18 +17,7 @@ pub async fn run(args: NextCmdArgs) {
 
     let prediction = {
         let mut workflow = NextCmd::new(runner, &mut memory, CliToolProvider);
-        match workflow.run(args.buffer).await {
-            Ok(p) => p,
-            Err(e) => {
-                let prediction = NextCommand {
-                    cmd: "< agent failed >".to_string(),
-                    man: e.to_string(),
-                    scale: Reversibility::Irreversible,
-                };
-                let _ = Presenter::render_prediction(&prediction);
-                return;
-            }
-        }
+        workflow.run(args.buffer).await
     };
     if let Err(error) = Presenter::render_prediction(&prediction) {
         Presenter::render_error(format!("Failed to write command suggestion: {error}"));
@@ -38,6 +27,7 @@ pub async fn run(args: NextCmdArgs) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::{NextCommand, Reversibility};
 
     #[test]
     fn writes_multiline_command_after_metadata() {
@@ -58,11 +48,7 @@ mod tests {
 
     #[test]
     fn writes_agent_error_as_red_comment_metadata() {
-        let prediction = NextCommand {
-            cmd: "< agent failed >".to_string(),
-            man: "Domain error".to_string(),
-            scale: Reversibility::Irreversible,
-        };
+        let prediction = NextCommand::faulted("Domain error");
         let mut output = Vec::new();
 
         Presenter::write_prediction(&mut output, &prediction).unwrap();
