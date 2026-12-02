@@ -1,11 +1,10 @@
-# smart-terminal
- 
+<p align="center">
+  <img src="docs/assets/banner_b.png" alt="smart-terminal — your shell, with a brain" width="100%">
+</p>
+
 An AI-powered shell companion that predicts your next command and investigates your codebase and shell environment.
- 
+
 Built in Rust. Uses provider-specific LLMs via Groq, OpenRouter, and Google Gemini.
-
-<img width="1088" height="60" alt="image" src="https://github.com/user-attachments/assets/daada4f4-38dd-44af-a8cc-31634c140816" />
-
 
 ## Project Documentation
 
