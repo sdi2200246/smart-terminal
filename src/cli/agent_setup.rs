@@ -27,14 +27,14 @@ impl NextCmdToolFactory for CliToolProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::{Agent, AgentBuilder, NextCommand, Plan, Report};
-    use crate::core::{ConversationEvent, Model, ModelName};
+    use crate::agent::{Agent, AgentBuilder, AgentConversationEvent, NextCommand, Plan, Report};
+    use crate::core::{Model, ModelName};
     use crate::utils::FlatSchema;
 
     fn print_complete_prompt(name: &str, agent: Agent) {
         println!("\n========== {name} ==========");
         for event in agent.session.events() {
-            if let ConversationEvent::System(message) = event {
+            if let AgentConversationEvent::System(message) = event {
                 println!("{message}");
             }
         }
@@ -71,21 +71,17 @@ mod tests {
             (&predictor, "NextCommand"),
         ] {
             assert!(agent.system_prompt().contains("[FINAL-ANSWER SCHEMA]"));
-            assert!(
-                agent
-                    .system_prompt()
-                    .contains(&format!("\"title\": \"{schema_name}\""))
-            );
+            assert!(agent
+                .system_prompt()
+                .contains(&format!("\"title\": \"{schema_name}\"")));
             assert!(agent.system_prompt().contains("[AVAILABLE TOOLS]"));
             assert!(agent.system_prompt().contains("`wait_job`"));
             assert!(agent.action_space.get("wait_job").is_some());
         }
         assert!(executor.system_prompt().contains("`update_scratchpad`"));
-        assert!(
-            executor
-                .system_prompt()
-                .contains("[AVAILABLE-TOOL GUIDANCE]")
-        );
+        assert!(executor
+            .system_prompt()
+            .contains("[AVAILABLE-TOOL GUIDANCE]"));
         assert!(!planner.system_prompt().contains("`update_scratchpad`"));
         assert!(!predictor.system_prompt().contains("`update_scratchpad`"));
         assert!(executor.system_prompt().contains("complete updated state"));
@@ -119,16 +115,12 @@ mod tests {
         .build();
 
         assert!(executor.action_space.get("update_scratchpad").is_some());
-        assert!(
-            executor
-                .system_prompt()
-                .contains("Before calling `final_answer`, you MUST call `update_scratchpad`")
-        );
+        assert!(executor
+            .system_prompt()
+            .contains("Before calling `final_answer`, you MUST call `update_scratchpad`"));
         assert!(executor.system_prompt().contains("complete updated state"));
-        assert!(
-            !executor
-                .system_prompt()
-                .contains("runtime rejects a final answer")
-        );
+        assert!(!executor
+            .system_prompt()
+            .contains("runtime rejects a final answer"));
     }
 }

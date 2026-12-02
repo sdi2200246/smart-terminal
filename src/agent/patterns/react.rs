@@ -1,5 +1,7 @@
 use crate::agent::prompts::STRUCTURING_SYSTEM_PROMPT;
-use crate::agent::{Agent, AgentError, AgentState, ToolExecutionEngine, ToolExecutionPolicy};
+use crate::agent::{
+    Agent, AgentConversationEvent, AgentError, AgentState, ToolExecutionEngine, ToolExecutionPolicy,
+};
 use crate::core::{AgentRequest, AgentResponse, CoreAgentSession, LLMProvider, ProviderError};
 use crate::utils::FlatSchema;
 
@@ -56,6 +58,16 @@ impl<P: LLMProvider> ReactLoop<P> {
                 return Err(AgentError::StepsExhausted);
             }
 
+            let notifications = self.tool_engine.take_finished_notifications().await;
+            if !notifications.is_empty() {
+                agent
+                    .session
+                    .push_event(AgentConversationEvent::BackgroundToolNotification(format!(
+                        "<tasks_notifications>\n{}\n</tasks_notifications>",
+                        notifications.join("\n\n")
+                    )));
+            }
+
             agent.update_state(AgentState::Thinking);
             let response = match self.call_llm(agent).await? {
                 Some(r) => r,
@@ -91,12 +103,22 @@ impl<P: LLMProvider> ReactLoop<P> {
             Ok(response) => Ok(Some(response)),
             Err(ProviderError::InvalidToolCall { source }) => {
                 agent.hooks.on_invalid_tool_call(&source.to_string());
-                agent.session.add_error(format!("{}", source));
+                agent
+                    .session
+                    .push_event(AgentConversationEvent::System(format!(
+                        "[ERROR]:{}",
+                        source
+                    )));
                 Ok(None)
             }
             Err(ProviderError::MalformedResponse { source }) => {
                 agent.hooks.on_provider_error(&source.to_string());
-                agent.session.add_error(format!("{}", source));
+                agent
+                    .session
+                    .push_event(AgentConversationEvent::System(format!(
+                        "[ERROR]:{}",
+                        source
+                    )));
                 Ok(None)
             }
             Err(e) => {
@@ -126,7 +148,9 @@ impl<P: LLMProvider> ReactLoop<P> {
             .await?;
         let response_text = raw.to_string();
         let typed = serde_json::from_value::<T>(raw).expect("Type must always be right");
-        agent.session.add_assistant(response_text);
+        agent
+            .session
+            .push_event(AgentConversationEvent::Assistant(response_text));
         agent.hooks.on_structuring_complete();
         Ok(typed)
     }
@@ -139,10 +163,10 @@ mod tests {
     use crate::core::{
         AgentResponse, AgentToolCall, ConversationEvent, Model, ModelName, ToolCall, ToolResult,
     };
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
     use std::sync::{
-        Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
     };
 
     #[derive(Clone)]
@@ -187,10 +211,12 @@ mod tests {
             events: vec![
                 ConversationEvent::System("test".into()),
                 ConversationEvent::User("original question".into()),
-                ConversationEvent::ToolCalls(vec![
-                    ToolCall::new("read_file", json!({"path":"file"}), "call-1")
-                        .with_thinking_state(Some("provider-signature".into())),
-                ]),
+                ConversationEvent::ToolCalls(vec![ToolCall::new(
+                    "read_file",
+                    json!({"path":"file"}),
+                    "call-1",
+                )
+                .with_thinking_state(Some("provider-signature".into()))]),
                 ConversationEvent::ToolResults(vec![ToolResult::new(
                     "read_file",
                     "contents",
@@ -214,7 +240,7 @@ mod tests {
         );
         assert!(matches!(
             agent.session.events.last(),
-            Some(ConversationEvent::Assistant(_))
+            Some(AgentConversationEvent::Assistant(_))
         ));
         assert!(!structured_session_had_tools.load(Ordering::SeqCst));
     }

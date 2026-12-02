@@ -1,4 +1,6 @@
-use crate::agent::{AgentBuilder, AgentError, AgentEvent, Plan, ReactLoop, Report};
+use crate::agent::{
+    AgentBuilder, AgentConversationEvent, AgentError, AgentEvent, Plan, ReactLoop, Report,
+};
 use crate::core::{Capability, InvestigationSession, LLMProvider, Model, ModelName};
 use crate::utils::FlatSchema;
 use tokio::sync::mpsc::UnboundedSender;
@@ -71,7 +73,10 @@ impl<P: LLMProvider + Clone, F: InvestigatorToolFactory> Investigator<P, F> {
 
         planner_agent
             .session
-            .add_user(format!("Execution report:\n{}", report));
+            .push_event(AgentConversationEvent::User(format!(
+                "Execution report:\n{}",
+                report
+            )));
 
         saved_session.planner = Some(planner_agent.session.into());
         saved_session.executor = Some(executor_agent.session.into());
@@ -95,7 +100,7 @@ mod tests {
         AgentRequest, AgentResponse, AgentToolCall, ConversationEvent, CoreAgentSession,
         ProviderError,
     };
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
     use std::sync::{Arc, Mutex};
 
     struct EmptyToolFactory;
@@ -166,11 +171,9 @@ mod tests {
         let requests = captured.lock().unwrap();
         assert_eq!(requests.len(), 4);
         for resumed_request in [&requests[2], &requests[3]] {
-            assert!(
-                resumed_request
-                    .iter()
-                    .any(|event| matches!(event, ConversationEvent::Assistant(_)))
-            );
+            assert!(resumed_request
+                .iter()
+                .any(|event| matches!(event, ConversationEvent::Assistant(_))));
             assert!(resumed_request.iter().any(|event| matches!(
                 event,
                 ConversationEvent::User(question) if question.contains("follow-up question")

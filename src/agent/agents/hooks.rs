@@ -1,4 +1,4 @@
-use crate::agent::{AgentError, AgentLoopHook, AgentSession, HookAction};
+use crate::agent::{AgentConversationEvent, AgentError, AgentLoopHook, AgentSession, HookAction};
 use crate::core::AgentToolCall;
 use std::collections::HashMap;
 
@@ -32,10 +32,10 @@ impl AgentLoopHook for ToolsRegulator {
         let key = format!("{}::{}", call.name(), call.arguments());
 
         if let Some(prev_call) = self.seen_tools.get(&key) {
-            session.add_error(format!(
-                "You already called the tool named \"{}\" with the same arguments and id: \"{}\".Think step by step how to continue your trajectory to finish your task.",
+            session.push_event(AgentConversationEvent::System(format!(
+                "[ERROR]:You already called the tool named \"{}\" with the same arguments and id: \"{}\".Think step by step how to continue your trajectory to finish your task.",
                 prev_call.name() , prev_call.id()
-            ));
+           )));
             Ok(HookAction::Skip)
         } else {
             self.mark_as_seen(call.clone(), key);
@@ -47,7 +47,6 @@ impl AgentLoopHook for ToolsRegulator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::ConversationEvent;
     use serde_json::json;
 
     fn fake_call(name: &str, args: serde_json::Value) -> AgentToolCall {
@@ -103,7 +102,7 @@ mod tests {
         let has_error = session.events().iter().any(|e| {
             return matches!(
                 e,
-                ConversationEvent::System(s) if s.contains("already called")
+                AgentConversationEvent::System(s) if s.contains("already called")
             );
         });
         assert!(has_error, "should inject error message on duplicate");
