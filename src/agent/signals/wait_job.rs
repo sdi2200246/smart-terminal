@@ -20,9 +20,10 @@ define_signal! {
     pub struct WaitJobSignal;
     guidance = WAIT_JOB_GUIDANCE;
     must_run_alone = true;
-    /// Block until one or more background jobs finish. Must be called alone — do not
-    /// combine with other signals in the same turn. Submit job IDs from previously
-    /// dispatched background tasks.
+    /// Wait for one or more **still-running** background jobs to finish and retrieve their output.
+    /// Only call this for Job IDs that have NOT yet appeared in a `<tasks_notifications>` message —
+    /// those results are already delivered and calling `wait_job` for them returns NotFound.
+    /// Must be called alone — do not combine with other signals in the same turn.
     fn wait_job(args: WaitJobArgs, ctx: &mut AgentSignalContext<'_>) -> Result<AgentSignalOutcome, ToolError> {
         if args.job_ids.is_empty() {
             return Err(ToolError::ArgumentsParsing {
@@ -63,7 +64,7 @@ impl WaitJobSignal {
                     "Job {id}: still running. Call {WAIT_JOB_NAME} again on its own to keep waiting."
                 ),
                 WaitOutcome::NotFound => {
-                    format!("Job {id}: not found (unknown ID, or result already read).")
+                    format!("Job {id}: not found. Either the ID is wrong, or its result was already delivered via `<tasks_notifications>` — check there for the output.")
                 }
             })
             .collect::<Vec<_>>()
@@ -101,11 +102,9 @@ mod tests {
         let meta = sig.metadata();
         assert_eq!(meta.name, "wait_job");
         assert!(meta.description.contains("alone"));
-        assert!(
-            meta.parameters["properties"]
-                .get("timeout_seconds")
-                .is_none()
-        );
+        assert!(meta.parameters["properties"]
+            .get("timeout_seconds")
+            .is_none());
         assert!(sig.prompt_guidance().is_some());
     }
 
@@ -137,14 +136,14 @@ mod tests {
 
         assert_eq!(outcome.control, AgentLoopControl::Continue);
         let expected = format!(
-            "Job {id1}: completed\nfirst output\n\nJob {id2}: failed\nsecond failed\n\nJob unknown-id: not found (unknown ID, or result already read)."
+            "Job {id1}: completed\nfirst output\n\nJob {id2}: failed\nsecond failed\n\nJob unknown-id: not found. Either the ID is wrong, or its result was already delivered via `<tasks_notifications>` — check there for the output."
         );
         assert_eq!(outcome.result, expected);
 
         let second = run_wait_signal(&store, json!({ "job_ids": [id1.clone()] })).unwrap();
         assert_eq!(
             second.result,
-            format!("Job {id1}: not found (unknown ID, or result already read).")
+            format!("Job {id1}: not found. Either the ID is wrong, or its result was already delivered via `<tasks_notifications>` — check there for the output.")
         );
         assert_eq!(store.get(&id1).await, None);
     }
@@ -186,7 +185,7 @@ mod tests {
         ]);
         assert!(text.contains("Job j1: completed\nok"));
         assert!(text.contains("Job j2: failed\nerr"));
-        assert!(text.contains("Job j3: not found"));
+        assert!(text.contains("Job j3: not found. Either the ID is wrong"));
         let _ = JobState::Running;
     }
 }

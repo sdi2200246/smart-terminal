@@ -4,16 +4,17 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::Agent;
 use super::contexts;
 use super::events::AgentEvent;
 use super::hooks::{DefaultAgentHook, ToolsRegulator};
+use super::Agent;
 use crate::agent::prompts::{
-    AgentPrompt, CMD_PREDICTOR_PROMPT, EXECUTOR_PROMPT, PLANNER_PROMPT, SystemPromptBuilder,
+    AgentPrompt, SystemPromptBuilder, CMD_PREDICTOR_PROMPT, EXECUTOR_PROMPT, PLANNER_PROMPT,
 };
 use crate::agent::{
-    AgentAction, AgentActionSpace, AgentLoopHook, AgentSession, AgentSignal, DEFAULT_STEPS,
-    FinalAnswerSignal, UpdateScratchpadSignal, WAIT_JOB_NAME, WaitJobSignal,
+    AgentAction, AgentActionSpace, AgentConversationEvent, AgentLoopHook, AgentSession,
+    AgentSignal, DEFAULT_STEPS, FinalAnswerSignal, UpdateScratchpadSignal, WAIT_JOB_NAME,
+    WaitJobSignal,
 };
 use crate::core::{Capability, Model};
 
@@ -207,13 +208,10 @@ impl AgentBuilder {
             }
         };
 
-        let session = match self.session {
+        let mut session = match self.session {
             Some(saved) => {
                 let mut session = saved.with_steps(self.steps);
                 session.replace_initial_system_prompt(system_prompt);
-                if let Some(user_prompt) = self.user_prompt {
-                    session.add_user(user_prompt);
-                }
                 session
             }
             None => {
@@ -223,12 +221,12 @@ impl AgentBuilder {
                 if let Some(ctx) = self.context {
                     builder = builder.formatted_context(ctx);
                 }
-                if let Some(user_prompt) = self.user_prompt {
-                    builder = builder.user(user_prompt);
-                }
                 builder.build()
             }
         };
+        if let Some(user_prompt) = self.user_prompt {
+            session.push_event(AgentConversationEvent::User(user_prompt));
+        }
 
         Agent {
             action_space: self.action_space,
