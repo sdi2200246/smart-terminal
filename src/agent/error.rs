@@ -1,4 +1,4 @@
-use crate::core::{InternalError, ProviderError};
+use crate::core::{InternalError, PersistenceError, ProviderError};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -8,6 +8,9 @@ pub enum AgentError {
 
     #[error("Domain error")]
     Provider(#[from] ProviderError),
+
+    #[error("Persistence error: {0}")]
+    Persistence(#[from] PersistenceError),
 
     #[error("Agent exhausted all steps without reaching a final answer")]
     StepsExhausted,

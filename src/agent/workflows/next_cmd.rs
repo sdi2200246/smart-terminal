@@ -1,10 +1,10 @@
-use std::env;
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::agent::{AgentBuilder, NextCommand, ReactLoop};
 use crate::core::{Capability, Conversation, Interaction, LLMProvider, Memory, Model, ModelName};
 use crate::utils::FlatSchema;
+use serde::Serialize;
 
 pub trait NextCmdToolFactory {
     fn cmd_predictor_tools(&self) -> Vec<Box<dyn Capability>>;
@@ -25,11 +25,15 @@ impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P
         }
     }
 
-    pub async fn run(&mut self, input: impl Into<String>) -> NextCommand {
+    pub async fn run(
+        &mut self,
+        input: impl Into<String>,
+        cwd: &Path,
+        context: &impl Serialize,
+    ) -> NextCommand {
         let input = input.into();
 
-        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let loaded = self.memory.load(&cwd).unwrap_or(false);
+        let loaded = self.memory.load(cwd).unwrap_or(false);
         let history = if loaded { self.memory.current() } else { None };
 
         let user_prompt = build_user_prompt(&input, history);
@@ -39,6 +43,7 @@ impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P
             self.factory.cmd_predictor_tools(),
             NextCommand::schema(),
         )
+        .with_context(context)
         .with_user_prompt(user_prompt)
         .build();
 
@@ -183,13 +188,15 @@ mod tests {
     #[tokio::test]
     async fn runs_without_registered_memory() {
         let tmp = TempDir::new().unwrap();
+        let cwd = tmp.path();
+        let context = serde_json::json!({"cwd": cwd});
         let mut memory = NextCmdMemory::new(tmp.path());
 
         let (provider, _captured) = MockProvider::new("ls -la");
         let runner = ReactLoop::new(provider);
 
         let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
-        let result = workflow.run("list files").await;
+        let result = workflow.run("list files", cwd, &context).await;
 
         assert_eq!(result.cmd, "ls -la");
         assert!(
@@ -202,15 +209,16 @@ mod tests {
     async fn appends_interaction_when_registered() {
         let tmp = TempDir::new().unwrap();
         let mut memory = NextCmdMemory::new(tmp.path());
-        let cwd = env::current_dir().unwrap();
-        memory.register(&cwd).unwrap();
+        let cwd = tmp.path();
+        let context = serde_json::json!({"cwd": cwd});
+        memory.register(cwd).unwrap();
 
         let (provider, _) = MockProvider::new("git status");
         let runner = ReactLoop::new(provider);
 
         {
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
-            workflow.run("git st").await;
+            workflow.run("git st", cwd, &context).await;
         }
 
         let conv = memory.current().expect("conversation loaded");
@@ -223,8 +231,9 @@ mod tests {
     async fn prior_interactions_appear_in_prompt() {
         let tmp = TempDir::new().unwrap();
         let mut memory = NextCmdMemory::new(tmp.path());
-        let cwd = env::current_dir().unwrap();
-        memory.register(&cwd).unwrap();
+        let cwd = tmp.path();
+        let context = serde_json::json!({"cwd": cwd});
+        memory.register(cwd).unwrap();
         memory
             .append(seed_interaction("git st", "git status"))
             .unwrap();
@@ -234,7 +243,7 @@ mod tests {
 
         {
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
-            workflow.run("git df").await;
+            workflow.run("git df", cwd, &context).await;
         }
 
         let prompt = captured.lock().unwrap()[0].clone();
@@ -252,20 +261,21 @@ mod tests {
     async fn append_persists_across_workflow_invocations() {
         let tmp = TempDir::new().unwrap();
         let memory_root = tmp.path().to_path_buf();
-        let cwd = env::current_dir().unwrap();
+        let cwd = tmp.path();
+        let context = serde_json::json!({"cwd": cwd});
 
         {
             let mut memory = NextCmdMemory::new(&memory_root);
-            memory.register(&cwd).unwrap();
+            memory.register(cwd).unwrap();
             let (provider, _) = MockProvider::new("ls");
             let runner = ReactLoop::new(provider);
 
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
-            workflow.run("show files").await;
+            workflow.run("show files", cwd, &context).await;
         }
 
         let mut memory = NextCmdMemory::new(&memory_root);
-        assert!(memory.load(&cwd).unwrap());
+        assert!(memory.load(cwd).unwrap());
         let conv = memory.current().unwrap();
         assert_eq!(conv.interactions.len(), 1);
         assert_eq!(conv.interactions[0].predicted_cmd, "ls");
@@ -297,13 +307,14 @@ mod tests {
     async fn returns_faulted_command_without_persisting_on_error() {
         let tmp = TempDir::new().unwrap();
         let mut memory = NextCmdMemory::new(tmp.path());
-        let cwd = env::current_dir().unwrap();
-        memory.register(&cwd).unwrap();
+        let cwd = tmp.path();
+        let context = serde_json::json!({"cwd": cwd});
+        memory.register(cwd).unwrap();
 
         let runner = ReactLoop::new(FailingProvider);
         let result = {
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
-            workflow.run("git status").await
+            workflow.run("git status", cwd, &context).await
         };
 
         assert_eq!(result.cmd, "< agent failed >");

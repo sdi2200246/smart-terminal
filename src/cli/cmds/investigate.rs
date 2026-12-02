@@ -1,16 +1,15 @@
-use std::env;
 use std::io;
-use std::path::PathBuf;
+use std::path::Path;
 
 use crate::agent::{
     AgentError, AgentEvent, Investigator, Plan, ReactLoop, Report, ToolPermissionMode,
 };
 use crate::cli::{
     CliToolProvider, InvestigateAction, InvestigateArgs, InvestigationSessionAction, Presenter,
-    write_recommendation,
+    RuntimeConfig, ShellEnv, write_recommendation,
 };
-use crate::core::{InvestigationSession, InvestigationSessionStore};
-use crate::persistence::{FileInvestigationSessionStore, ProjectRootResolver};
+use crate::core::InvestigationSessionStore;
+use crate::persistence::FileInvestigationSessionStore;
 use crate::providers::GoogleClient;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -19,43 +18,19 @@ enum RunError {
     CtrlC(io::Error),
 }
 
-pub async fn run(args: InvestigateArgs) {
-    let cwd = match env::current_dir() {
-        Ok(path) => path,
-        Err(error) => {
-            Presenter::render_error(format!("Failed to read current directory: {error}"));
-            std::process::exit(1);
-        }
-    };
-    let project_roots = ProjectRootResolver::project_local();
-    let project_root = match project_roots.resolve_root(&cwd) {
-        Ok(project_root) => project_root,
-        Err(error) => {
-            Presenter::render_error(format!(
-                "Failed to resolve investigation session root: {error}"
-            ));
-            std::process::exit(1);
-        }
-    };
-    let project_key = project_root.to_string_lossy().into_owned();
-    let store = FileInvestigationSessionStore::project_local();
+pub async fn run(args: InvestigateArgs, config: &RuntimeConfig) {
+    let store = FileInvestigationSessionStore::for_project_memory_root(&config.memory_root);
 
     if let Some(InvestigateAction::Session(session_args)) = args.action {
         match session_args.action {
             InvestigationSessionAction::Clear => {
-                if let Err(error) = store.load_for_project_root(&project_root, &project_roots) {
-                    Presenter::render_error(format!(
-                        "Failed to migrate investigation session: {error}"
-                    ));
-                    std::process::exit(1);
-                }
-                if let Err(error) = store.clear(&project_key) {
+                if let Err(error) = store.clear(&config.cwd) {
                     Presenter::render_error(format!(
                         "Failed to clear investigation session: {error}"
                     ));
                     std::process::exit(1);
                 }
-                Presenter::render_session_cleared(&cwd);
+                Presenter::render_session_cleared(&config.cwd);
             }
         }
         return;
@@ -68,30 +43,20 @@ pub async fn run(args: InvestigateArgs) {
         std::process::exit(2);
     };
 
-    let snapshot = if args.one_off {
-        InvestigationSession::default()
-    } else {
-        match load_snapshot(&store, &project_root, &project_roots) {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                Presenter::render_error(error);
-                std::process::exit(1);
-            }
-        }
-    };
-    let outcome = run_workflow(&question, snapshot, args.tool_permission.into()).await;
+    let shell_env = ShellEnv::gather_for(&config.cwd);
+    let outcome = run_workflow(
+        &question,
+        &config.cwd,
+        &shell_env,
+        &store,
+        args.one_off,
+        args.tool_permission.into(),
+    )
+    .await;
 
     match outcome {
-        Ok(Some((_plan, report, updated_session))) => {
-            if !args.one_off {
-                if let Err(error) = store.save(&project_key, &updated_session) {
-                    Presenter::render_error(format!(
-                        "Failed to save investigation session: {error}"
-                    ));
-                    std::process::exit(1);
-                }
-            }
-            present_result(&report);
+        Ok(Some((_plan, report))) => {
+            present_result(&report, config.suggestion_dir.as_deref());
         }
         Ok(None) => {
             Presenter::render_cancelled("Investigation cancelled");
@@ -108,25 +73,26 @@ pub async fn run(args: InvestigateArgs) {
     }
 }
 
-fn load_snapshot(
-    store: &FileInvestigationSessionStore,
-    project_root: &std::path::Path,
-    resolver: &ProjectRootResolver,
-) -> Result<InvestigationSession, String> {
-    store
-        .load_for_project_root(project_root, resolver)
-        .map(|snapshot| snapshot.unwrap_or_default())
-        .map_err(|error| format!("Failed to load investigation session: {error}"))
-}
-
 async fn run_workflow(
     question: &str,
-    saved_session: InvestigationSession,
+    cwd: &Path,
+    shell_env: &ShellEnv,
+    store: &FileInvestigationSessionStore,
+    one_off: bool,
     permission_mode: ToolPermissionMode,
-) -> Result<Option<(Plan, Report, InvestigationSession)>, RunError> {
+) -> Result<Option<(Plan, Report)>, RunError> {
     let (presenter, tx) = Presenter::new();
     let handle = presenter.spawn();
-    let outcome = invoke_workflow(question, saved_session, tx.clone(), permission_mode).await;
+    let outcome = invoke_workflow(
+        question,
+        cwd,
+        shell_env,
+        store,
+        one_off,
+        tx.clone(),
+        permission_mode,
+    )
+    .await;
     drop(tx);
 
     if let Err(error) = handle.await {
@@ -138,15 +104,25 @@ async fn run_workflow(
 
 async fn invoke_workflow(
     question: &str,
-    saved_session: InvestigationSession,
+    cwd: &Path,
+    shell_env: &ShellEnv,
+    store: &FileInvestigationSessionStore,
+    one_off: bool,
     tx: UnboundedSender<AgentEvent>,
     permission_mode: ToolPermissionMode,
-) -> Result<Option<(Plan, Report, InvestigationSession)>, RunError> {
+) -> Result<Option<(Plan, Report)>, RunError> {
     let provider = GoogleClient::pooled();
     let runner = ReactLoop::new_with_policy(provider, permission_mode.to_policy());
-    let mut workflow = Investigator::new(runner, CliToolProvider).with_events_streaming(tx);
+    let mut workflow = Investigator::new(runner, store, CliToolProvider).with_events_streaming(tx);
+    let run = async {
+        if one_off {
+            workflow.run_one_off(question, shell_env).await
+        } else {
+            workflow.run(question, cwd, shell_env).await
+        }
+    };
     tokio::select! {
-        result = workflow.run_with_session(question, saved_session) => {
+        result = run => {
             result.map(Some).map_err(RunError::Agent)
         }
         signal = tokio::signal::ctrl_c() => {
@@ -155,10 +131,9 @@ async fn invoke_workflow(
     }
 }
 
-fn present_result(report: &Report) {
-    let command = &report.recommended_command;
-    let handed_to_shell = env::var_os("SMART_TERMINAL_SUGGESTION_DIR")
-        .map(|directory| write_recommendation(&PathBuf::from(directory), command))
+fn present_result(report: &Report, suggestion_dir: Option<&Path>) {
+    let handed_to_shell = suggestion_dir
+        .map(|directory| write_recommendation(directory, &report.recommended_command))
         .transpose();
     let show_recommendation = match handed_to_shell {
         Ok(Some(())) => false,

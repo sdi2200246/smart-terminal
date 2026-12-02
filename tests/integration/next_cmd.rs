@@ -1,5 +1,6 @@
 use super::TestToolProvider;
 use smart_terminal::agent::{NextCmd, NextCommand, ReactLoop};
+use smart_terminal::cli::ShellEnv;
 use smart_terminal::core::{Interaction, LLMProvider, Memory};
 use smart_terminal::persistence::NextCmdMemory;
 use smart_terminal::providers::{GoogleClient, GroqClient, OpenRouterClient};
@@ -27,13 +28,14 @@ async fn run_case<P: LLMProvider + Clone>(label: &str, input: &str, provider: P)
     let tmp = TempDir::new().expect("tempdir");
     let mut memory = NextCmdMemory::new(tmp.path());
     let cwd = env::current_dir().expect("cwd");
+    let shell_env = ShellEnv::gather_for(&cwd);
     memory.register(&cwd).expect("register cwd");
 
     let runner = ReactLoop::new(provider);
 
     let prediction = {
         let mut workflow = NextCmd::new(runner, &mut memory, TestToolProvider);
-        workflow.run(input).await
+        workflow.run(input, &cwd, &shell_env).await
     };
 
     println!("\n═══ {label} ═══");
@@ -66,6 +68,7 @@ async fn run_case_with_history<P: LLMProvider + Clone>(
     let tmp = TempDir::new().expect("tempdir");
     let mut memory = NextCmdMemory::new(tmp.path());
     let cwd = env::current_dir().expect("cwd");
+    let shell_env = ShellEnv::gather_for(&cwd);
     memory.register(&cwd).expect("register cwd");
 
     for (user, cmd) in seeded {
@@ -78,11 +81,11 @@ async fn run_case_with_history<P: LLMProvider + Clone>(
             .expect("seed");
     }
 
-    let mut runner = ReactLoop::new(provider);
+    let runner = ReactLoop::new(provider);
 
     let prediction = {
         let mut workflow = NextCmd::new(runner, &mut memory, TestToolProvider);
-        workflow.run(input).await
+        workflow.run(input, &cwd, &shell_env).await
     };
 
     println!("\n═══ {label} ═══");

@@ -3,16 +3,24 @@ use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use super::cmds::{investigate, memory, next_cmd};
-use super::{Cli, Commands};
+use super::{Cli, Commands, Presenter, RuntimeConfig};
 
 struct Router;
 
 impl Router {
     async fn dispatch(cli: Cli) {
+        let config = match RuntimeConfig::gather_from_env() {
+            Ok(config) => config,
+            Err(error) => {
+                Presenter::render_error(format!("Failed to read current directory: {error}"));
+                std::process::exit(1);
+            }
+        };
+
         match cli.command {
-            Commands::Memory(args) => memory::run(args).await,
-            Commands::NextCmd(args) => next_cmd::run(args).await,
-            Commands::Investigate(args) => investigate::run(args).await,
+            Commands::Memory(args) => memory::run(args, &config).await,
+            Commands::NextCmd(args) => next_cmd::run(args, &config).await,
+            Commands::Investigate(args) => investigate::run(args, &config).await,
         }
     }
 }

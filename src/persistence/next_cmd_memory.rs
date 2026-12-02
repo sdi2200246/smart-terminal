@@ -7,7 +7,6 @@ use crate::core::{Conversation, FolderIndex, Interaction, Memory, PersistenceErr
 use crate::persistence::ProjectRootResolver;
 
 const INDEX_FILENAME: &str = "index.json";
-const MEMORY_DIRNAME: &str = "memory";
 
 pub struct NextCmdMemory {
     root: PathBuf,
@@ -25,8 +24,7 @@ impl NextCmdMemory {
     }
 
     pub fn project_local() -> Self {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(MEMORY_DIRNAME);
-        Self::new(root)
+        Self::new(crate::persistence::project_memory_root())
     }
 
     pub fn with_conversation(
@@ -380,7 +378,7 @@ mod tests {
     #[test]
     fn project_local_resolves_under_manifest_dir() {
         let mem = NextCmdMemory::project_local();
-        let expected_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("memory");
+        let expected_root = crate::persistence::project_memory_root();
         assert_eq!(mem.root, expected_root);
     }
 
@@ -397,7 +395,7 @@ mod tests {
         let store = FileInvestigationSessionStore::for_project_memory_root(temporary.path());
         store
             .save(
-                &child.to_string_lossy(),
+                &child,
                 &InvestigationSession {
                     planner: Some(CoreAgentSession::new().with_user("child investigation")),
                     ..InvestigationSession::default()
@@ -414,12 +412,8 @@ mod tests {
             parent
         );
 
-        let migrated = store
-            .load_for_project_root(&parent, &resolver)
-            .unwrap()
-            .unwrap();
+        let migrated = store.load(&parent).unwrap().unwrap();
         assert!(migrated.planner.is_some());
         assert_eq!(migrated.absorbed_roots, vec![child.clone()]);
-        assert!(store.load(&child.to_string_lossy()).unwrap().is_none());
     }
 }

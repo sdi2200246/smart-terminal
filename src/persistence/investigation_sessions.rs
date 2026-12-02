@@ -7,27 +7,30 @@ use crate::core::{InvestigationSession, InvestigationSessionStore, PersistenceEr
 use crate::persistence::ProjectRootResolver;
 
 const INVESTIGATION_SESSIONS_DIR: &str = "investigator-conversations";
+const INDEX_FILENAME: &str = "index.json";
 
 pub struct FileInvestigationSessionStore {
     root: PathBuf,
+    resolver: ProjectRootResolver,
 }
 
 impl FileInvestigationSessionStore {
     pub fn project_local() -> Self {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("memory")
-            .join(INVESTIGATION_SESSIONS_DIR);
-        Self { root }
+        let memory_root = crate::persistence::project_memory_root();
+        Self::for_project_memory_root(&memory_root)
     }
 
     pub fn for_project_memory_root(memory_root: &Path) -> Self {
         Self {
             root: memory_root.join(INVESTIGATION_SESSIONS_DIR),
+            resolver: ProjectRootResolver::new(memory_root.join(INDEX_FILENAME)),
         }
     }
 
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        let root = root.into();
+        let resolver = ProjectRootResolver::new(root.join(INDEX_FILENAME));
+        Self { root, resolver }
     }
 
     fn session_path(&self, project_key: &str) -> PathBuf {
@@ -36,53 +39,10 @@ impl FileInvestigationSessionStore {
         self.root.join(format!("{:016x}.json", hasher.finish()))
     }
 
-    pub fn migrate_roots(
+    fn load_by_key(
         &self,
-        child_roots: &[PathBuf],
-        parent_root: &Path,
-    ) -> Result<(), PersistenceError> {
-        let mut child_roots = child_roots.to_vec();
-        child_roots.sort();
-
-        let mut merged = self
-            .load(&parent_root.to_string_lossy())?
-            .unwrap_or_default();
-        for child_root in &child_roots {
-            if merged.absorbed_roots.contains(child_root) {
-                continue;
-            }
-            if let Some(child_session) = self.load(&child_root.to_string_lossy())? {
-                merged.merge_history(child_session);
-                merged.absorbed_roots.push(child_root.clone());
-            }
-        }
-        if !merged.is_empty() {
-            self.save(&parent_root.to_string_lossy(), &merged)?;
-        }
-        self.clear_roots(&child_roots)?;
-        Ok(())
-    }
-
-    pub fn load_for_project_root(
-        &self,
-        project_root: &Path,
-        resolver: &ProjectRootResolver,
+        project_key: &str,
     ) -> Result<Option<InvestigationSession>, PersistenceError> {
-        let historical_roots = resolver.historical_roots_for(project_root)?;
-        self.migrate_roots(&historical_roots, project_root)?;
-        self.load(&project_root.to_string_lossy())
-    }
-
-    pub fn clear_roots(&self, child_roots: &[PathBuf]) -> Result<(), PersistenceError> {
-        for child_root in child_roots {
-            self.clear(&child_root.to_string_lossy())?;
-        }
-        Ok(())
-    }
-}
-
-impl InvestigationSessionStore for FileInvestigationSessionStore {
-    fn load(&self, project_key: &str) -> Result<Option<InvestigationSession>, PersistenceError> {
         let path = self.session_path(project_key);
         match fs::read_to_string(path) {
             Ok(contents) => Ok(Some(serde_json::from_str(&contents)?)),
@@ -91,7 +51,7 @@ impl InvestigationSessionStore for FileInvestigationSessionStore {
         }
     }
 
-    fn save(
+    fn save_by_key(
         &self,
         project_key: &str,
         session: &InvestigationSession,
@@ -105,13 +65,72 @@ impl InvestigationSessionStore for FileInvestigationSessionStore {
         Ok(())
     }
 
-    fn clear(&self, project_key: &str) -> Result<(), PersistenceError> {
+    fn clear_by_key(&self, project_key: &str) -> Result<(), PersistenceError> {
         let path = self.session_path(project_key);
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error.into()),
         }
+    }
+
+    fn resolve_and_migrate(&self, cwd: &Path) -> Result<(PathBuf, Vec<PathBuf>), PersistenceError> {
+        let project_root = self.resolver.resolve_root(cwd)?;
+        let historical_roots = self.resolver.historical_roots_for(&project_root)?;
+        self.migrate_roots(&historical_roots, &project_root)?;
+        Ok((project_root, historical_roots))
+    }
+
+    pub fn migrate_roots(
+        &self,
+        child_roots: &[PathBuf],
+        parent_root: &Path,
+    ) -> Result<(), PersistenceError> {
+        let mut child_roots = child_roots.to_vec();
+        child_roots.sort();
+
+        let mut merged = self
+            .load_by_key(&parent_root.to_string_lossy())?
+            .unwrap_or_default();
+        for child_root in &child_roots {
+            if merged.absorbed_roots.contains(child_root) {
+                continue;
+            }
+            if let Some(child_session) = self.load_by_key(&child_root.to_string_lossy())? {
+                merged.merge_history(child_session);
+                merged.absorbed_roots.push(child_root.clone());
+            }
+        }
+        if !merged.is_empty() {
+            self.save_by_key(&parent_root.to_string_lossy(), &merged)?;
+        }
+        self.clear_roots(&child_roots)?;
+        Ok(())
+    }
+
+    pub fn clear_roots(&self, child_roots: &[PathBuf]) -> Result<(), PersistenceError> {
+        for child_root in child_roots {
+            self.clear_by_key(&child_root.to_string_lossy())?;
+        }
+        Ok(())
+    }
+}
+
+impl InvestigationSessionStore for FileInvestigationSessionStore {
+    fn load(&self, cwd: &Path) -> Result<Option<InvestigationSession>, PersistenceError> {
+        let (project_root, _) = self.resolve_and_migrate(cwd)?;
+        self.load_by_key(&project_root.to_string_lossy())
+    }
+
+    fn save(&self, cwd: &Path, session: &InvestigationSession) -> Result<(), PersistenceError> {
+        let (project_root, _) = self.resolve_and_migrate(cwd)?;
+        self.save_by_key(&project_root.to_string_lossy(), session)
+    }
+
+    fn clear(&self, cwd: &Path) -> Result<(), PersistenceError> {
+        let (project_root, historical_roots) = self.resolve_and_migrate(cwd)?;
+        self.clear_roots(&historical_roots)?;
+        self.clear_by_key(&project_root.to_string_lossy())
     }
 }
 
@@ -142,8 +161,8 @@ mod tests {
             absorbed_roots: Vec::new(),
         };
 
-        store.save("/project/a", &session).unwrap();
-        let loaded = store.load("/project/a").unwrap().unwrap();
+        store.save(Path::new("/project/a"), &session).unwrap();
+        let loaded = store.load(Path::new("/project/a")).unwrap().unwrap();
         let loaded_planner = loaded.planner.as_ref().unwrap();
         match &loaded_planner.events[1] {
             ConversationEvent::ToolCalls(calls) => {
@@ -153,10 +172,10 @@ mod tests {
             _ => panic!("expected persisted tool call"),
         }
         assert!(loaded.executor.is_some());
-        assert!(store.load("/project/b").unwrap().is_none());
+        assert!(store.load(Path::new("/project/b")).unwrap().is_none());
 
-        store.clear("/project/a").unwrap();
-        assert!(store.load("/project/a").unwrap().is_none());
+        store.clear(Path::new("/project/a")).unwrap();
+        assert!(store.load(Path::new("/project/a")).unwrap().is_none());
     }
 
     #[test]
@@ -167,7 +186,7 @@ mod tests {
         fs::write(path, "{").unwrap();
 
         assert!(matches!(
-            store.load("/project"),
+            store.load(Path::new("/project")),
             Err(PersistenceError::Parse(_))
         ));
     }
@@ -180,7 +199,7 @@ mod tests {
         let store = FileInvestigationSessionStore::new(root);
 
         assert!(matches!(
-            store.save("/project", &InvestigationSession::default()),
+            store.save(Path::new("/project"), &InvestigationSession::default()),
             Err(PersistenceError::Io(_))
         ));
     }
@@ -193,7 +212,7 @@ mod tests {
         let child = PathBuf::from("/project/child");
         store
             .save(
-                &parent.to_string_lossy(),
+                &parent,
                 &InvestigationSession {
                     planner: Some(CoreAgentSession::new().with_user("parent question")),
                     ..InvestigationSession::default()
@@ -202,7 +221,7 @@ mod tests {
             .unwrap();
         store
             .save(
-                &child.to_string_lossy(),
+                &child,
                 &InvestigationSession {
                     planner: Some(CoreAgentSession::new().with_user("child question")),
                     ..InvestigationSession::default()
@@ -210,11 +229,15 @@ mod tests {
             )
             .unwrap();
 
-        store.migrate_roots(&[child.clone()], &parent).unwrap();
-        store.migrate_roots(&[child.clone()], &parent).unwrap();
-        store.clear_roots(&[child.clone()]).unwrap();
+        store
+            .migrate_roots(std::slice::from_ref(&child), &parent)
+            .unwrap();
+        store
+            .migrate_roots(std::slice::from_ref(&child), &parent)
+            .unwrap();
+        store.clear_roots(std::slice::from_ref(&child)).unwrap();
 
-        let migrated = store.load(&parent.to_string_lossy()).unwrap().unwrap();
+        let migrated = store.load(&parent).unwrap().unwrap();
         let planner_events = &migrated.planner.unwrap().events;
         assert!(matches!(
             &planner_events[0],
@@ -227,6 +250,54 @@ mod tests {
                 if question == "child question"
         ));
         assert_eq!(migrated.absorbed_roots, vec![child.clone()]);
-        assert!(store.load(&child.to_string_lossy()).unwrap().is_none());
+        assert!(store.load(&child).unwrap().is_none());
+    }
+
+    #[test]
+    fn clearing_parent_removes_sessions_at_historical_child_roots() {
+        use crate::core::Memory;
+        use crate::persistence::NextCmdMemory;
+
+        let temporary = TempDir::new().unwrap();
+        let mut memory = NextCmdMemory::new(temporary.path());
+        let child = PathBuf::from("/project/child");
+        let parent = PathBuf::from("/project");
+        memory.register(&child).unwrap();
+        let store = FileInvestigationSessionStore::for_project_memory_root(temporary.path());
+        store
+            .save(
+                &child,
+                &InvestigationSession {
+                    planner: Some(CoreAgentSession::new().with_user("child session")),
+                    ..InvestigationSession::default()
+                },
+            )
+            .unwrap();
+
+        memory.register(&parent).unwrap();
+        store
+            .save_by_key(
+                &child.to_string_lossy(),
+                &InvestigationSession {
+                    planner: Some(CoreAgentSession::new().with_user("stale child session")),
+                    ..InvestigationSession::default()
+                },
+            )
+            .unwrap();
+
+        store.clear(&parent).unwrap();
+
+        assert!(
+            store
+                .load_by_key(&parent.to_string_lossy())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .load_by_key(&child.to_string_lossy())
+                .unwrap()
+                .is_none()
+        );
     }
 }
