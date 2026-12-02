@@ -132,7 +132,13 @@ impl ToolDispatcher {
     ) -> Vec<(usize, ToolResult)> {
         let mut out = Vec::with_capacity(jobs.len());
         for (pos, id) in jobs {
-            let state = self.job_store.take_if_finished(&id).await;
+            let state = self
+                .job_store
+                .take_if_finished(Some(&id))
+                .await
+                .into_iter()
+                .next()
+                .map(|(_, state)| state);
             let result = self.resolve_job_outcome(&id, state, &calls[pos], agent);
             out.push((pos, result));
         }

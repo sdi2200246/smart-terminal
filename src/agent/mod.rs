@@ -13,14 +13,14 @@ pub use agents::{
 pub use contracts::{NextCommand, Plan, PlanStep, Report, Reversibility};
 pub use error::AgentError;
 pub use patterns::{
-    AgentLoopHook, DEFAULT_JOB_CAPACITY, HookAction, OneShot, PermissionDecision, ReactLoop,
-    SignalDispatcher, TOOL_WAIT_THRESHOLD, ToolDispatcher, ToolExecutionEngine,
-    ToolExecutionPolicy, ToolPermissionMode,
+    AgentLoopHook, HookAction, OneShot, PermissionDecision, ReactLoop, SignalDispatcher,
+    ToolDispatcher, ToolExecutionEngine, ToolExecutionPolicy, ToolPermissionMode,
+    DEFAULT_JOB_CAPACITY, TOOL_WAIT_THRESHOLD,
 };
-pub use session::{AgentSession, DEFAULT_STEPS, SessionBuilder};
+pub use session::{AgentConversationEvent, AgentSession, SessionBuilder, DEFAULT_STEPS};
 pub use signals::{
     ActionSpaceError, AgentAction, AgentActionSpace, AgentLoopControl, AgentSignal,
     AgentSignalContext, AgentSignalInvocation, AgentSignalOutcome, FinalAnswerSignal, ModelCall,
-    ToolInvocation, UpdateScratchpadSignal, WAIT_JOB_NAME, WaitJobSignal,
+    ToolInvocation, UpdateScratchpadSignal, WaitJobSignal, WAIT_JOB_NAME,
 };
 pub use workflows::{Investigator, InvestigatorToolFactory, NextCmd, NextCmdToolFactory};

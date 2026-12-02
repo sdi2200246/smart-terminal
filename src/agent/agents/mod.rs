@@ -6,8 +6,10 @@ pub use builder::AgentBuilder;
 pub use events::{AgentEvent, AgentState};
 pub use hooks::{DefaultAgentHook, ToolsRegulator};
 
-use crate::agent::{AgentActionSpace, AgentLoopHook, AgentSession, PermissionDecision};
-use crate::core::{AgentToolCall, ConversationEvent, Model};
+use crate::agent::{
+    AgentActionSpace, AgentConversationEvent, AgentLoopHook, AgentSession, PermissionDecision,
+};
+use crate::core::{AgentToolCall, Model};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
 pub struct Agent {
@@ -21,7 +23,7 @@ pub struct Agent {
 impl Agent {
     pub fn system_prompt(&self) -> &str {
         match self.session.events().first() {
-            Some(ConversationEvent::System(prompt)) => prompt.as_str(),
+            Some(AgentConversationEvent::System(prompt)) => prompt.as_str(),
             _ => "",
         }
     }
@@ -78,6 +80,7 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::ConversationEvent;
     use crate::core::{CoreAgentSession, Model, ModelName};
 
     #[test]
@@ -114,9 +117,9 @@ mod tests {
         assert_eq!(
             agent.session.events(),
             &[
-                ConversationEvent::System("system role".into()),
-                ConversationEvent::System("Context:\n{\n  \"cwd\": \"/repo\"\n}".into()),
-                ConversationEvent::User("run tests".into()),
+                AgentConversationEvent::System("system role".into()),
+                AgentConversationEvent::System("Context:\n{\n  \"cwd\": \"/repo\"\n}".into()),
+                AgentConversationEvent::User("run tests".into()),
             ]
         );
     }
@@ -142,10 +145,10 @@ mod tests {
         assert_eq!(
             agent.session.events(),
             &[
-                ConversationEvent::System("new system".into()),
-                ConversationEvent::User("first question".into()),
-                ConversationEvent::Assistant("first answer".into()),
-                ConversationEvent::User("follow-up".into()),
+                AgentConversationEvent::System("new system".into()),
+                AgentConversationEvent::User("first question".into()),
+                AgentConversationEvent::Assistant("first answer".into()),
+                AgentConversationEvent::User("follow-up".into()),
             ]
         );
     }
