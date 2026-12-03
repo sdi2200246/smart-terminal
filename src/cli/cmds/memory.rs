@@ -1,26 +1,17 @@
-use std::env;
-use std::path::PathBuf;
+use std::path::Path;
 
-use crate::cli::{MemoryAction, MemoryArgs, Presenter};
+use crate::cli::{MemoryAction, MemoryArgs, Presenter, RuntimeConfig};
 use crate::core::{Memory, PersistenceError};
 use crate::persistence::NextCmdMemory;
 
-pub async fn run(args: MemoryArgs) {
-    let cwd = match env::current_dir() {
-        Ok(p) => p,
-        Err(e) => {
-            Presenter::render_error(format!("failed to read cwd: {e}"));
-            std::process::exit(1);
-        }
-    };
-
-    let mut memory = NextCmdMemory::project_local();
+pub async fn run(args: MemoryArgs, config: &RuntimeConfig) {
+    let mut memory = NextCmdMemory::new(&config.memory_root);
 
     let result = match args.action {
-        MemoryAction::Init => init(&mut memory, &cwd),
-        MemoryAction::Delete => delete(&mut memory, &cwd),
-        MemoryAction::Clear => clear(&mut memory, &cwd),
-        MemoryAction::Show => show(&mut memory, &cwd),
+        MemoryAction::Init => init(&mut memory, &config.cwd),
+        MemoryAction::Delete => delete(&mut memory, &config.cwd),
+        MemoryAction::Clear => clear(&mut memory, &config.cwd),
+        MemoryAction::Show => show(&mut memory, &config.cwd),
     };
 
     if let Err(e) = result {
@@ -29,19 +20,19 @@ pub async fn run(args: MemoryArgs) {
     }
 }
 
-fn init(memory: &mut NextCmdMemory, cwd: &PathBuf) -> Result<(), PersistenceError> {
+fn init(memory: &mut NextCmdMemory, cwd: &Path) -> Result<(), PersistenceError> {
     memory.register(cwd)?;
     Presenter::render_memory_registered(cwd);
     Ok(())
 }
 
-fn delete(memory: &mut NextCmdMemory, cwd: &PathBuf) -> Result<(), PersistenceError> {
+fn delete(memory: &mut NextCmdMemory, cwd: &Path) -> Result<(), PersistenceError> {
     memory.unregister(cwd)?;
     Presenter::render_memory_deleted(cwd);
     Ok(())
 }
 
-fn clear(memory: &mut NextCmdMemory, cwd: &PathBuf) -> Result<(), PersistenceError> {
+fn clear(memory: &mut NextCmdMemory, cwd: &Path) -> Result<(), PersistenceError> {
     if !memory.load(cwd)? {
         Presenter::render_memory_unregistered();
         return Ok(());
@@ -51,7 +42,7 @@ fn clear(memory: &mut NextCmdMemory, cwd: &PathBuf) -> Result<(), PersistenceErr
     Ok(())
 }
 
-fn show(memory: &mut NextCmdMemory, cwd: &PathBuf) -> Result<(), PersistenceError> {
+fn show(memory: &mut NextCmdMemory, cwd: &Path) -> Result<(), PersistenceError> {
     if !memory.load(cwd)? {
         Presenter::render_memory_unregistered();
         return Ok(());

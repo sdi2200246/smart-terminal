@@ -7,7 +7,9 @@ pub mod session;
 pub mod signals;
 pub mod workflows;
 
-pub use agents::{Agent, AgentBuilder, AgentEvent, AgentState, DefaultAgentHook, ToolsRegulator};
+pub use agents::{
+    Agent, AgentBuilder, AgentEvent, AgentState, DefaultAgentHook, ToolsRegulator,
+};
 pub use contracts::{NextCommand, Plan, PlanStep, Report, Reversibility};
 pub use error::AgentError;
 pub use patterns::{

@@ -91,13 +91,9 @@ fn merge_agent_history(target: &mut Option<CoreAgentSession>, source: Option<Cor
 /// Histories include provider-specific metadata and currently require the same
 /// compatible provider when they are resumed.
 pub trait InvestigationSessionStore: Send + Sync {
-    fn load(&self, project_key: &str) -> Result<Option<InvestigationSession>, PersistenceError>;
-    fn save(
-        &self,
-        project_key: &str,
-        session: &InvestigationSession,
-    ) -> Result<(), PersistenceError>;
-    fn clear(&self, project_key: &str) -> Result<(), PersistenceError>;
+    fn load(&self, cwd: &Path) -> Result<Option<InvestigationSession>, PersistenceError>;
+    fn save(&self, cwd: &Path, session: &InvestigationSession) -> Result<(), PersistenceError>;
+    fn clear(&self, cwd: &Path) -> Result<(), PersistenceError>;
 }
 
 #[cfg(test)]

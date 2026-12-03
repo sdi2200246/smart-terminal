@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde_json::Value;
-
+    
 pub trait FlatSchema: JsonSchema {
     fn schema() -> Value;
 }
@@ -36,7 +36,7 @@ mod tests {
         inner: Inner,
         list: Vec<Inner>,
     }
-    
+
     #[test]
     fn strict_schema_adds_additional_properties_everywhere() {
         let schema = Outer::schema();

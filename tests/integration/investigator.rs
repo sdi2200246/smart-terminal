@@ -1,7 +1,11 @@
 use super::TestToolProvider;
 use smart_terminal::agent::{Investigator, Plan, ReactLoop, Report};
+use smart_terminal::cli::ShellEnv;
 use smart_terminal::core::LLMProvider;
+use smart_terminal::persistence::FileInvestigationSessionStore;
 use smart_terminal::providers::{GoogleClient, GroqClient, OpenRouterClient};
+use std::path::Path;
+use tempfile::TempDir;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
@@ -27,11 +31,15 @@ async fn run_case<P: LLMProvider + Clone>(
     init_test_tracing();
     dotenv::dotenv().ok();
 
+    let tmp = TempDir::new().expect("tempdir");
+    let store = FileInvestigationSessionStore::new(tmp.path());
+    let cwd = Path::new(".");
+    let shell_env = ShellEnv::gather_for(cwd);
     let runner = ReactLoop::new(provider);
-    let mut workflow = Investigator::new(runner, TestToolProvider);
+    let mut workflow = Investigator::new(runner, &store, TestToolProvider);
 
     let (plan, report) = workflow
-        .run(question)
+        .run(question, cwd, &shell_env)
         .await
         .unwrap_or_else(|e| panic!("[{label}] workflow failed: {:?}", e));
 

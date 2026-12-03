@@ -1,8 +1,11 @@
-use crate::agent::{
-    AgentBuilder, AgentConversationEvent, AgentError, AgentEvent, Plan, ReactLoop, Report,
+use std::path::Path;
+
+use crate::agent::{AgentBuilder, AgentError, AgentEvent, Plan, ReactLoop, Report , AgentConversationEvent};
+use crate::core::{
+    Capability, InvestigationSession, InvestigationSessionStore, LLMProvider, Model, ModelName,
 };
-use crate::core::{Capability, InvestigationSession, LLMProvider, Model, ModelName};
 use crate::utils::FlatSchema;
+use serde::Serialize;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub trait InvestigatorToolFactory {
@@ -10,16 +13,25 @@ pub trait InvestigatorToolFactory {
     fn executor_tools(&self) -> Vec<Box<dyn Capability>>;
 }
 
-pub struct Investigator<P: LLMProvider + Clone, F: InvestigatorToolFactory> {
+pub struct Investigator<
+    'a,
+    P: LLMProvider + Clone,
+    S: InvestigationSessionStore,
+    F: InvestigatorToolFactory,
+> {
     runner: ReactLoop<P>,
+    store: &'a S,
     factory: F,
     event_stream: Option<UnboundedSender<AgentEvent>>,
 }
 
-impl<P: LLMProvider + Clone, F: InvestigatorToolFactory> Investigator<P, F> {
-    pub fn new(runner: ReactLoop<P>, factory: F) -> Self {
+impl<'a, P: LLMProvider + Clone, S: InvestigationSessionStore, F: InvestigatorToolFactory>
+    Investigator<'a, P, S, F>
+{
+    pub fn new(runner: ReactLoop<P>, store: &'a S, factory: F) -> Self {
         Self {
             runner,
+            store,
             factory,
             event_stream: None,
         }
@@ -30,17 +42,35 @@ impl<P: LLMProvider + Clone, F: InvestigatorToolFactory> Investigator<P, F> {
         self
     }
 
-    pub async fn run(&mut self, question: impl Into<String>) -> Result<(Plan, Report), AgentError> {
+    pub async fn run(
+        &mut self,
+        question: impl Into<String>,
+        cwd: &Path,
+        context: &impl Serialize,
+    ) -> Result<(Plan, Report), AgentError> {
+        let session = self.store.load(cwd)?.unwrap_or_default();
+        let (plan, report, updated_session) =
+            self.run_with_session(question, session, context).await?;
+        self.store.save(cwd, &updated_session)?;
+        Ok((plan, report))
+    }
+
+    pub async fn run_one_off(
+        &mut self,
+        question: impl Into<String>,
+        context: &impl Serialize,
+    ) -> Result<(Plan, Report), AgentError> {
         let (plan, report, _) = self
-            .run_with_session(question, InvestigationSession::default())
+            .run_with_session(question, InvestigationSession::default(), context)
             .await?;
         Ok((plan, report))
     }
 
-    pub async fn run_with_session(
+    async fn run_with_session(
         &mut self,
         question: impl Into<String>,
         mut saved_session: InvestigationSession,
+        context: &impl Serialize,
     ) -> Result<(Plan, Report, InvestigationSession), AgentError> {
         let question = question.into();
 
@@ -52,6 +82,7 @@ impl<P: LLMProvider + Clone, F: InvestigatorToolFactory> Investigator<P, F> {
         .with_session(saved_session.planner.take())
         .with_user_prompt(format!("Question:\n{}", question))
         .with_events_streaming_opt(self.event_stream.clone())
+        .with_context(context)
         .build();
 
         let plan: Plan = self.runner.run(&mut planner_agent).await?;
@@ -67,6 +98,7 @@ impl<P: LLMProvider + Clone, F: InvestigatorToolFactory> Investigator<P, F> {
         .with_session(saved_session.executor.take())
         .with_user_prompt(user_prompt)
         .with_events_streaming_opt(self.event_stream.clone())
+        .with_context(context)
         .build();
 
         let report: Report = self.runner.run(&mut executor_agent).await?;
@@ -98,10 +130,13 @@ mod tests {
     use super::*;
     use crate::core::{
         AgentRequest, AgentResponse, AgentToolCall, ConversationEvent, CoreAgentSession,
-        ProviderError,
+        InvestigationSessionStore, PersistenceError, ProviderError,
     };
-    use serde_json::{json, Value};
-    use std::sync::{Arc, Mutex};
+    use serde_json::{Value, json};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     struct EmptyToolFactory;
 
@@ -112,6 +147,35 @@ mod tests {
 
         fn executor_tools(&self) -> Vec<Box<dyn Capability>> {
             Vec::new()
+        }
+    }
+
+    #[derive(Default)]
+    struct TestStore {
+        session: Mutex<Option<InvestigationSession>>,
+        loads: AtomicUsize,
+        saves: AtomicUsize,
+    }
+
+    impl InvestigationSessionStore for TestStore {
+        fn load(&self, _cwd: &Path) -> Result<Option<InvestigationSession>, PersistenceError> {
+            self.loads.fetch_add(1, Ordering::SeqCst);
+            Ok(self.session.lock().unwrap().clone())
+        }
+
+        fn save(
+            &self,
+            _cwd: &Path,
+            session: &InvestigationSession,
+        ) -> Result<(), PersistenceError> {
+            self.saves.fetch_add(1, Ordering::SeqCst);
+            *self.session.lock().unwrap() = Some(session.clone());
+            Ok(())
+        }
+
+        fn clear(&self, _cwd: &Path) -> Result<(), PersistenceError> {
+            *self.session.lock().unwrap() = None;
+            Ok(())
         }
     }
 
@@ -156,14 +220,20 @@ mod tests {
     async fn continues_planner_and_executor_conversations_on_follow_up() {
         let captured = Arc::new(Mutex::new(Vec::new()));
         let runner = ReactLoop::new(SessionCaptureProvider(captured.clone()));
-        let mut investigator = Investigator::new(runner, EmptyToolFactory);
+        let store = TestStore::default();
+        let context = json!({"cwd": "test"});
+        let mut investigator = Investigator::new(runner, &store, EmptyToolFactory);
 
         let (_, _, saved_session) = investigator
-            .run_with_session("first question", InvestigationSession::default())
+            .run_with_session(
+                "first question",
+                InvestigationSession::default(),
+                &context,
+            )
             .await
             .unwrap();
         let (second_plan, _, updated_session) = investigator
-            .run_with_session("follow-up question", saved_session)
+            .run_with_session("follow-up question", saved_session, &context)
             .await
             .unwrap();
 
@@ -195,10 +265,15 @@ mod tests {
         let captured = Arc::new(Mutex::new(Vec::new()));
         let runner = ReactLoop::new(SessionCaptureProvider(captured));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let store = TestStore::default();
+        let context = json!({"cwd": "test"});
         let mut investigator =
-            Investigator::new(runner, EmptyToolFactory).with_events_streaming(tx);
+            Investigator::new(runner, &store, EmptyToolFactory).with_events_streaming(tx);
 
-        investigator.run("test question").await.unwrap();
+        investigator
+            .run_one_off("test question", &context)
+            .await
+            .unwrap();
 
         let mut saw_plan_ready = false;
         while let Ok(event) = rx.try_recv() {
@@ -211,5 +286,146 @@ mod tests {
             saw_plan_ready,
             "expected AgentEvent::PlanReady to be streamed"
         );
+    }
+
+    #[tokio::test]
+    async fn run_loads_and_persists_follow_up_session() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let runner = ReactLoop::new(SessionCaptureProvider(captured.clone()));
+        let store = TestStore::default();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let context = json!({"cwd": "test"});
+        let mut investigator = Investigator::new(runner, &store, EmptyToolFactory);
+
+        investigator
+            .run("first question", tmp.path(), &context)
+            .await
+            .unwrap();
+        investigator
+            .run("follow-up question", tmp.path(), &context)
+            .await
+            .unwrap();
+
+        assert_eq!(store.loads.load(Ordering::SeqCst), 2);
+        assert_eq!(store.saves.load(Ordering::SeqCst), 2);
+        assert!(
+            store
+                .session
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|session| session.planner.is_some() && session.executor.is_some())
+        );
+        let requests = captured.lock().unwrap();
+        assert!(requests[2].iter().any(|event| matches!(
+            event,
+            ConversationEvent::User(question) if question.contains("follow-up question")
+        )));
+    }
+
+    #[tokio::test]
+    async fn one_off_run_does_not_load_or_save_session() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let runner = ReactLoop::new(SessionCaptureProvider(captured));
+        let store = TestStore::default();
+        let context = json!({"cwd": "test"});
+        let mut investigator = Investigator::new(runner, &store, EmptyToolFactory);
+
+        investigator
+            .run_one_off("one-off question", &context)
+            .await
+            .unwrap();
+
+        assert_eq!(store.loads.load(Ordering::SeqCst), 0);
+        assert_eq!(store.saves.load(Ordering::SeqCst), 0);
+    }
+
+    #[derive(Clone)]
+    struct FailingProvider;
+
+    impl LLMProvider for FailingProvider {
+        async fn complete(
+            &self,
+            _request: AgentRequest<'_>,
+        ) -> Result<AgentResponse, ProviderError> {
+            Err(ProviderError::Protocol {
+                source: anyhow::anyhow!("planner failed"),
+            })
+        }
+
+        async fn complete_structured(
+            &self,
+            _session: &CoreAgentSession,
+            _schema: Value,
+        ) -> Result<Value, ProviderError> {
+            unreachable!("structured response is not requested after provider failure")
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_run_does_not_save_session() {
+        let runner = ReactLoop::new(FailingProvider);
+        let store = TestStore::default();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let context = json!({"cwd": "test"});
+        let mut investigator = Investigator::new(runner, &store, EmptyToolFactory);
+
+        assert!(
+            investigator
+                .run("failing question", tmp.path(), &context)
+                .await
+                .is_err()
+        );
+        assert_eq!(store.loads.load(Ordering::SeqCst), 1);
+        assert_eq!(store.saves.load(Ordering::SeqCst), 0);
+    }
+
+    #[derive(Clone)]
+    struct ExecutorFailingProvider;
+
+    impl LLMProvider for ExecutorFailingProvider {
+        async fn complete(
+            &self,
+            _request: AgentRequest<'_>,
+        ) -> Result<AgentResponse, ProviderError> {
+            Ok(AgentResponse::single(AgentToolCall::new(
+                "stop".into(),
+                String::new(),
+                json!({"complete":true}),
+                None,
+            )))
+        }
+
+        async fn complete_structured(
+            &self,
+            _session: &CoreAgentSession,
+            schema: Value,
+        ) -> Result<Value, ProviderError> {
+            if schema["properties"].get("goal").is_some() {
+                Ok(json!({"goal":"test goal","steps":[]}))
+            } else {
+                Err(ProviderError::Protocol {
+                    source: anyhow::anyhow!("executor failed"),
+                })
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn executor_failure_does_not_save_session() {
+        let runner = ReactLoop::new(ExecutorFailingProvider);
+        let store = TestStore::default();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let context = json!({"cwd": "test"});
+        let mut investigator = Investigator::new(runner, &store, EmptyToolFactory);
+
+        assert!(
+            investigator
+                .run("failing report", tmp.path(), &context)
+                .await
+                .is_err()
+        );
+        assert_eq!(store.loads.load(Ordering::SeqCst), 1);
+        assert_eq!(store.saves.load(Ordering::SeqCst), 0);
     }
 }

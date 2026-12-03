@@ -4,7 +4,6 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::contexts;
 use super::events::AgentEvent;
 use super::hooks::{DefaultAgentHook, ToolsRegulator};
 use super::Agent;
@@ -70,7 +69,6 @@ impl AgentBuilder {
             .with_signals(vec![Box::new(FinalAnswerSignal {
                 properties: output_schema,
             })])
-            .with_context(&contexts::ShellEnv::gather())
             .with_hook(Box::new(ToolsRegulator::new()))
     }
 
@@ -83,7 +81,6 @@ impl AgentBuilder {
                     properties: output_schema,
                 }),
             ])
-            .with_context(&contexts::ShellEnv::gather())
             .with_hook(Box::new(ToolsRegulator::new()))
     }
 
@@ -97,7 +94,6 @@ impl AgentBuilder {
             .with_signals(vec![Box::new(FinalAnswerSignal {
                 properties: output_schema,
             })])
-            .with_context(&contexts::ShellEnv::gather())
     }
 
     pub fn with_action_space(mut self, action_space: AgentActionSpace) -> Self {

@@ -1,23 +1,18 @@
 use crate::agent::{NextCmd, ReactLoop, ToolPermissionMode};
-use crate::cli::{CliToolProvider, NextCmdArgs, Presenter};
-use crate::core::Memory;
+use crate::cli::{CliToolProvider, NextCmdArgs, Presenter, RuntimeConfig, ShellEnv};
 use crate::persistence::NextCmdMemory;
 use crate::providers::GroqClient;
-use std::env;
 
-pub async fn run(args: NextCmdArgs) {
-    let mut memory = NextCmdMemory::project_local();
-
-    if let Ok(cwd) = env::current_dir() {
-        let _ = memory.load(&cwd);
-    }
+pub async fn run(args: NextCmdArgs, config: &RuntimeConfig) {
+    let mut memory = NextCmdMemory::new(&config.memory_root);
+    let shell_env = ShellEnv::gather_for(&config.cwd);
 
     let provider = GroqClient::pooled();
     let runner = ReactLoop::new_with_policy(provider, ToolPermissionMode::Allow.to_policy());
 
     let prediction = {
         let mut workflow = NextCmd::new(runner, &mut memory, CliToolProvider);
-        workflow.run(args.buffer).await
+        workflow.run(args.buffer, &config.cwd, &shell_env).await
     };
     if let Err(error) = Presenter::render_prediction(&prediction) {
         Presenter::render_error(format!("Failed to write command suggestion: {error}"));

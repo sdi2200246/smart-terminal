@@ -6,6 +6,10 @@ use crate::core::{FolderIndex, PersistenceError};
 const INDEX_FILENAME: &str = "index.json";
 const MEMORY_DIRNAME: &str = "memory";
 
+pub(crate) fn project_memory_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(MEMORY_DIRNAME)
+}
+
 #[derive(Clone)]
 pub struct ProjectRootResolver {
     index_path: PathBuf,
@@ -19,9 +23,7 @@ pub struct RegisteredProjectRoot {
 
 impl ProjectRootResolver {
     pub fn project_local() -> Self {
-        let index_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(MEMORY_DIRNAME)
-            .join(INDEX_FILENAME);
+        let index_path = project_memory_root().join(INDEX_FILENAME);
         Self { index_path }
     }
 
