@@ -200,13 +200,6 @@ reload
 
 > Other open terminal tabs keep the old shell integration until you run `reload` in them or open a fresh session.
  
-## Roadmap
-
-- **Folder-scoped investigation state** — maintain one investigation conversation history per project folder, so the `investigate` agent can preserve context between sessions without mixing unrelated projects.
-- **Conversation management commands** — add commands to inspect or erase the stored investigation history when users want to start fresh.
-- **Alternative shell integrations** — native support for Fish, Bash, and Nushell.
-- **Offline / Local LLM support** — first-class integration with Ollama and `llama.cpp`.
-
 ## Contributing
 
 Contributions, bug reports, and feature suggestions are warmly welcomed! 🎉
