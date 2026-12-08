@@ -38,14 +38,6 @@ class InteractiveZsh:
             encoding="utf-8",
         )
         stub.chmod(0o755)
-        zshrc = self.directory / ".zshrc"
-        zshrc.write_text(
-            f"source {shlex.quote(str(ROOT / 'shell/zsh/smart-terminal.plugin.zsh'))}\n"
-            "PROMPT='TEST> '\n"
-            "RPROMPT=''\n",
-            encoding="utf-8",
-        )
-
         self.environment = os.environ.copy()
         self.environment.update(
             {
@@ -67,7 +59,7 @@ class InteractiveZsh:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.environ.update(self.environment)
-            os.execv(shutil.which("zsh"), ["zsh", "-i"])
+            os.execv(shutil.which("zsh"), ["zsh", "-f", "-i"])
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
 
     def send(self, data):
@@ -138,7 +130,12 @@ class ZshIntegrationTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         shell = InteractiveZsh(temporary.name, fetch_delay, auto_suggest)
         self.addCleanup(shell.close)
-        self.assertTrue(shell.wait_for(lambda: b"TEST> " in shell.output), "Zsh prompt did not start")
+        plugin = shlex.quote(str(ROOT / "shell/zsh/smart-terminal.plugin.zsh"))
+        shell.send(f"source {plugin}; PROMPT='TEST> '; RPROMPT=''\r")
+        self.assertTrue(
+            shell.wait_for(lambda: b"TEST> " in shell.output),
+            f"Zsh prompt did not start; output={shell.plain_output()[-2000:]!r}",
+        )
         return shell, Path(temporary.name)
 
     def test_all_zsh_entrypoints_and_modules_parse(self):
