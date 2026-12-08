@@ -23,7 +23,7 @@
 
 ## Protocol & Wire Format Check (if applicable)
 - [ ] Does this change modify stdout for `next-cmd` or suggestion handoff?
-  - [ ] If yes, was `scripts/zsh/smart-terminal.zsh` updated in lockstep?
+  - [ ] If yes, was `shell/zsh/smart-terminal.plugin.zsh` updated in lockstep?
   - [ ] Are diagnostic messages directed to stderr instead of stdout?
 
 ## Additional Notes / Screenshots

@@ -40,12 +40,12 @@ Notice how suggestions stay context-aware while remaining fast enough to feel na
 
 https://github.com/user-attachments/assets/3d984007-d8ac-477c-a0d3-5c22b70f3240
 
-Press `^G` to fetch a suggestion, `^F` to accept, `^B` to clear.
+Press `^G` to fetch a suggestion, `^F` or Right Arrow to accept, and `^B` to clear. For automatic suggestions, end a natural-language request with `?` (for example, `kill process on port 3000?`). Press `Alt+A` or run `st-auto off` to disable automatic `?` requests (`st-auto on` enables them, and `st-auto status` shows the state). Manual `^G` suggestions remain available when auto-suggest is off.
 
 Suggestions may contain multiple lines, including shell blocks and here-documents.
-`^F` inserts only the suggested command into the editable buffer; the explanation stays as display-only ghost text and is not added to the command.
+`^F` or Right Arrow inserts only the suggested command into the editable buffer; the explanation stays as display-only ghost text and is not added to the command.
 
-The inline # description next to each suggestion is color-coded by how reversible the predicted command is — at a glance you know the cost of pressing ^F
+The inline # description next to each suggestion is color-coded by how reversible the predicted command is — at a glance you know the cost of pressing ^F or Right Arrow
 
 > [!NOTE]
 > These levels are intentionally approximate — they are not strict safety guarantees.  
@@ -165,12 +165,16 @@ This builds the Rust binary and installs it to `~/.cargo/bin`, which is already 
 
 ### 4. Enable the zsh integration
 
-The shell hook lives in `scripts/zsh/smart-terminal.zsh`.
+The shell hook lives in `shell/zsh/smart-terminal.plugin.zsh`. The
+`scripts/zsh/smart-terminal.zsh` path remains as a compatibility shim for existing setups.
 
 ```bash
 cat <<'EOF' >> ~/.zshrc
-source /path/to/smart-terminal/scripts/zsh/smart-terminal.zsh
-reload() { source ~/.zshrc; }
+source /path/to/smart-terminal/shell/zsh/smart-terminal.plugin.zsh
+reload() {
+  unset _SMART_TERMINAL_LOADED
+  source ~/.zshrc
+}
 EOF
 source ~/.zshrc
 ```
