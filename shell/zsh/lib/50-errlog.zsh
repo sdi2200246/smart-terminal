@@ -54,12 +54,8 @@ _snapshot_err() {
     _ai_setup_stderr_tee || return 1
   fi
 
+  LC_NUMERIC=C command sleep 0.03
   if [[ -s "$ERR_STREAM" ]]; then
-    if (( $+builtins[zselect] )); then
-      zselect -t 3
-    else
-      command sleep 0.03
-    fi
     command cp "$ERR_STREAM" "$ERR_LAST" 2>/dev/null
     : > "$ERR_STREAM"
   elif [[ -f "$ERR_LAST" ]]; then

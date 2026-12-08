@@ -63,6 +63,14 @@ An additional `sterm` executable name is built from the same CLI entry point; `s
 cargo test
 ```
 
+### Run the Zsh integration tests
+
+```bash
+python3 -m unittest discover -s shell/zsh/tests -v
+```
+
+These tests require Zsh and use a fake `smart-terminal` executable, so they do not call an AI provider.
+
 ### Run a focused command check
 
 ```bash

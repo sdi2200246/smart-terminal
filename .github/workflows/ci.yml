@@ -28,5 +28,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - name: Install Zsh
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y zsh
+
+      - name: Run Zsh integration tests
+        run: python3 -m unittest discover -s shell/zsh/tests -v
+
       - name: Run tests
         run: cargo test --verbose
