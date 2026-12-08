@@ -21,7 +21,7 @@ If you've been looking for an open-source Rust project where your contributions 
 You don't need to be a seasoned Rust expert to help out. Here are some high-impact areas where help is needed:
 
 ### 1. Shell Integrations
-- **Fish, Bash, and Nushell**: Currently, the shell hook is written for Zsh (`scripts/zsh/smart-terminal.zsh`). Creating native integrations for Fish, Bash, or Nushell would bring `smart-terminal` to millions of additional developers.
+- **Fish, Bash, and Nushell**: Currently, the shell hook is written for Zsh (`shell/zsh/smart-terminal.plugin.zsh`). Creating native integrations for Fish, Bash, or Nushell would bring `smart-terminal` to millions of additional developers.
 
 ### 2. LLM Providers & Local Models
 - **Local LLMs**: Add support for local offline models via [Ollama](https://ollama.com/), `llama.cpp`, or `vLLM` so users don't need cloud API keys.
@@ -92,7 +92,7 @@ When adding an external tool, define a `JsonSchema`/`Deserialize` argument struc
 
 6. **Test the Zsh shell integration:**
    ```bash
-   source scripts/zsh/smart-terminal.zsh
+   source shell/zsh/smart-terminal.plugin.zsh
    ```
    Press `^G` on your prompt to test ghost command generation.
 
@@ -121,7 +121,7 @@ src/
 
 - **Layer Separation**: `src/cli` should handle argument parsing and output presentation only, not business logic.
 - **Provider Agnostic**: Workflows interact with abstract LLM and tool contracts (`src/core`), not direct provider APIs.
-- **Wire Protocol Synchronization**: The stdout protocol between the Rust binary and shell hooks (`scripts/zsh/smart-terminal.zsh`) must be kept in sync. Diagnostic messages must go to `stderr`, never `stdout`.
+- **Wire Protocol Synchronization**: The stdout protocol between the Rust binary and shell hooks (`shell/zsh/smart-terminal.plugin.zsh`) must be kept in sync. Diagnostic messages must go to `stderr`, never `stdout`.
 
 ---
 
