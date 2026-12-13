@@ -20,7 +20,9 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-https://github.com/user-attachments/assets/3d984007-d8ac-477c-a0d3-5c22b70f3240
+<p align="center">
+  <img src="docs/assets/demo2.gif" alt="smart-terminal demo" width="850" />
+</p>
 
 ---
 
