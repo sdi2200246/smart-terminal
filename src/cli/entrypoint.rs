@@ -2,7 +2,7 @@ use clap::Parser;
 use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use super::cmds::{investigate, memory, next_cmd};
+use super::cmds::{investigate, memory, next_cmd, tune};
 use super::{Cli, Commands, Presenter, RuntimeConfig};
 
 struct Router;
@@ -19,6 +19,7 @@ impl Router {
 
         match cli.command {
             Commands::Memory(args) => memory::run(args, &config).await,
+            Commands::Tune(args) => tune::run(args, &config),
             Commands::NextCmd(args) => next_cmd::run(args, &config).await,
             Commands::Investigate(args) => investigate::run(args, &config).await,
         }

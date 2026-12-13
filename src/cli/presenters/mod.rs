@@ -139,6 +139,30 @@ impl Presenter {
         println!("{}", render::format_memory_interactions(cwd, interactions));
     }
 
+    pub fn render_user_preferences_saved(scope: &str, path: &Path) {
+        println!(
+            "{}",
+            render::format_success(
+                "saved user preferences for",
+                &format!("{scope} · {}", path.display())
+            )
+        );
+    }
+
+    pub fn render_user_preferences_cleared(scope: &str) {
+        println!(
+            "{}",
+            render::format_success("cleared user preferences for", scope)
+        );
+    }
+
+    pub fn render_user_preferences_status(scope: &str, path: &str, preferences: Option<&str>) {
+        println!(
+            "{}",
+            render::format_user_preferences(scope, path, preferences)
+        );
+    }
+
     pub fn render_prediction(prediction: &NextCommand) -> io::Result<()> {
         let stdout = io::stdout();
         let mut output = stdout.lock();

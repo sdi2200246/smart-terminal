@@ -27,6 +27,19 @@ Treat provided context values as ground truth. Use only the fields present in th
 
 pub const FINAL_ANSWER_DESCRIPTION: &str = "Submits the final, structured JSON response to the user. Use this tool when you have successfully gathered all required information and are ready to end the loop.";
 
+pub fn format_user_preferences(preferences: &str) -> String {
+    format!(
+        r"## Saved User Preferences (Highest Priority Command Preferences)
+The user has saved preferences for how shell commands should be chosen and structured:
+<saved_user_preferences>
+{preferences}
+</saved_user_preferences>
+
+Strict Guardrails for Saved User Preferences:
+- Apply these preferences ONLY to the suggested shell command itself (tool selection, CLI flags, pipelines, or output-coloring flags)."
+    )
+}
+
 pub const SCRATCHPAD_GUIDANCE: &str = "Before calling `final_answer`, you MUST call `update_scratchpad` with the complete updated state. Update it after every meaningful investigation milestone. Maintain a concise, durable summary of the main goal, completed milestones, current focus, and vital findings so the investigation can resume from it. Always submit the full updated scratchpad, not a partial patch. The scratchpad is working state, not the final response.";
 
 pub const WAIT_JOB_GUIDANCE: &str = "Do NOT call `wait_job` immediately after receiving a pending `Job ID` if you still have other independent investigation steps to perform. Continue calling other tools while the background job runs so slow commands do not stall your progress. When a background job finishes, `<tasks_notifications>` will automatically deliver the full output or error — do NOT call `wait_job` for Job IDs already seen in a `<tasks_notifications>` (the results are consumed; it will return NotFound). Only call `wait_job` for a **still-running** job whose ID has NOT yet appeared in any `<tasks_notifications>`. ALWAYS call `wait_job` alone in its turn with no other tool or signal calls.";
@@ -62,5 +75,12 @@ mod tests {
     fn shared_completion_policy_uses_the_runtime_final_answer_tool() {
         assert!(FINAL_ANSWER_TOOL.contains("call `final_answer` once"));
         assert!(FINAL_ANSWER_TOOL.contains("required output shape"));
+    }
+
+    #[test]
+    fn saved_user_preferences_are_framed_with_command_only_guardrails() {
+        let formatted = format_user_preferences("Prefer jq -C.");
+        assert!(formatted.contains("<saved_user_preferences>\nPrefer jq -C.\n"));
+        assert!(formatted.contains("ONLY to the suggested shell command itself"));
     }
 }

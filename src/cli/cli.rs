@@ -42,9 +42,39 @@ pub enum Commands {
     NextCmd(NextCmdArgs),
     /// Manipulate the memory of you assistant
     Memory(MemoryArgs),
+    /// Manage saved user preferences for command generation
+    Tune(TuneArgs),
     /// Investigate a question about the project or environment
     #[command(visible_alias = "ask")]
     Investigate(InvestigateArgs),
+}
+
+#[derive(Args)]
+pub struct TuneArgs {
+    #[command(subcommand)]
+    pub action: Option<TuneAction>,
+    #[command(flatten)]
+    pub scope: TuneScopeArgs,
+}
+
+#[derive(Clone, Copy, Debug, Default, Args)]
+pub struct TuneScopeArgs {
+    /// Edit or clear saved user preferences for the current terminal session
+    #[arg(short = 's', long, global = true, conflicts_with = "global")]
+    pub session: bool,
+    /// Edit or clear saved global user preferences
+    #[arg(short = 'g', long, global = true, conflicts_with = "session")]
+    pub global: bool,
+}
+
+#[derive(Clone, Copy, Debug, Subcommand)]
+pub enum TuneAction {
+    /// Open the editor (the default action)
+    Edit,
+    /// Show active saved user preferences
+    Show,
+    /// Remove saved user preferences for the selected scope
+    Clear,
 }
 
 #[derive(Args)]
@@ -162,6 +192,49 @@ mod tests {
                 action: None,
                 ..
             }) if question == "question"
+        ));
+    }
+
+    #[test]
+    fn parses_tune_editor_and_scope_options() {
+        let cli = Cli::try_parse_from(["agent", "tune", "-g"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Tune(TuneArgs {
+                action: None,
+                scope: TuneScopeArgs { global: true, .. }
+            })
+        ));
+
+        let cli = Cli::try_parse_from(["agent", "tune", "edit", "-s"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Tune(TuneArgs {
+                action: Some(TuneAction::Edit),
+                scope: TuneScopeArgs { session: true, .. }
+            })
+        ));
+    }
+
+    #[test]
+    fn parses_tune_show_and_clear_actions() {
+        assert!(matches!(
+            Cli::try_parse_from(["agent", "tune", "show"])
+                .unwrap()
+                .command,
+            Commands::Tune(TuneArgs {
+                action: Some(TuneAction::Show),
+                ..
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["agent", "tune", "clear", "--global"])
+                .unwrap()
+                .command,
+            Commands::Tune(TuneArgs {
+                action: Some(TuneAction::Clear),
+                scope: TuneScopeArgs { global: true, .. }
+            })
         ));
     }
 }

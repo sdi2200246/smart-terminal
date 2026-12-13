@@ -4,6 +4,7 @@ use crate::core::ToolMetaData;
 pub enum PromptSection {
     Role,
     Objective,
+    UserPreferences,
     Workflow,
     ToolPolicy,
     ToolUse,
@@ -15,9 +16,10 @@ pub enum PromptSection {
 }
 
 impl PromptSection {
-    const ORDER: [Self; 10] = [
+    const ORDER: [Self; 11] = [
         Self::Role,
         Self::Objective,
+        Self::UserPreferences,
         Self::Workflow,
         Self::ToolPolicy,
         Self::ToolUse,
@@ -34,6 +36,7 @@ impl PromptSection {
         match self {
             Self::Role => "ROLE",
             Self::Objective => "OBJECTIVE",
+            Self::UserPreferences => "SAVED USER PREFERENCES",
             Self::Workflow => "WORKFLOW",
             Self::ToolPolicy => "TOOL-CALL POLICY",
             Self::ToolUse => "TOOL-USE RULES",
@@ -74,6 +77,7 @@ pub struct SystemPromptBuilder {
     prompt: AgentPrompt,
     available_tools: Vec<ToolMetaData>,
     tool_guidance: Vec<String>,
+    user_preferences: Option<String>,
 }
 
 impl SystemPromptBuilder {
@@ -82,6 +86,7 @@ impl SystemPromptBuilder {
             prompt,
             available_tools: Vec::new(),
             tool_guidance: Vec::new(),
+            user_preferences: None,
         }
     }
 
@@ -105,6 +110,11 @@ impl SystemPromptBuilder {
         self
     }
 
+    pub fn user_preferences(mut self, preferences: Option<String>) -> Self {
+        self.user_preferences = preferences;
+        self
+    }
+
     pub fn build(self) -> String {
         let mut sections = Vec::new();
         for section in PromptSection::ORDER {
@@ -113,6 +123,11 @@ impl SystemPromptBuilder {
                     continue;
                 }
                 self.tool_guidance.join("\n")
+            } else if section == PromptSection::UserPreferences {
+                let Some(preferences) = self.user_preferences.as_deref() else {
+                    continue;
+                };
+                super::policies::format_user_preferences(preferences)
             } else if section == PromptSection::AvailableTools {
                 if self.available_tools.is_empty() {
                     continue;
@@ -216,6 +231,30 @@ mod tests {
 
         assert!(prompt.contains("Keep all details."));
         assert!(!prompt.contains("[AVAILABLE-TOOL GUIDANCE]"));
+    }
+
+    #[test]
+    fn places_user_preferences_after_objective_and_before_tool_contracts() {
+        static PARTS: [PromptPart; 2] = [
+            PromptPart::new(PromptSection::Objective, "Choose the next command."),
+            PromptPart::new(PromptSection::Workflow, "Follow the workflow."),
+        ];
+        let tools = [ToolMetaData {
+            name: "final_answer".into(),
+            description: "Submit the final result.".into(),
+            parameters: serde_json::json!({"type": "object"}),
+            safety: ToolSafety::Safe,
+        }];
+        let prompt = SystemPromptBuilder::new(AgentPrompt::new("predictor", &PARTS))
+            .user_preferences(Some("Prefer jq -C.".into()))
+            .available_tools(&tools)
+            .build();
+        let objective = prompt.find("[OBJECTIVE]").unwrap();
+        let preferences = prompt.find("[SAVED USER PREFERENCES]").unwrap();
+        let workflow = prompt.find("[WORKFLOW]").unwrap();
+        let output = prompt.find("[FINAL-ANSWER SCHEMA]").unwrap();
+        assert!(objective < preferences && preferences < workflow && workflow < output);
+        assert!(prompt.contains("Prefer jq -C."));
     }
 
     #[test]

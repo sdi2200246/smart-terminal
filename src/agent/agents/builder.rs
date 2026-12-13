@@ -4,11 +4,11 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::Agent;
 use super::events::AgentEvent;
 use super::hooks::{DefaultAgentHook, ToolsRegulator};
-use super::Agent;
 use crate::agent::prompts::{
-    AgentPrompt, SystemPromptBuilder, CMD_PREDICTOR_PROMPT, EXECUTOR_PROMPT, PLANNER_PROMPT,
+    AgentPrompt, CMD_PREDICTOR_PROMPT, EXECUTOR_PROMPT, PLANNER_PROMPT, SystemPromptBuilder,
 };
 use crate::agent::{
     AgentAction, AgentActionSpace, AgentConversationEvent, AgentLoopHook, AgentSession,
@@ -32,6 +32,7 @@ pub struct AgentBuilder {
     session: Option<AgentSession>,
     steps: usize,
     event_stream: Option<UnboundedSender<AgentEvent>>,
+    user_preferences: Option<String>,
 }
 
 impl AgentBuilder {
@@ -46,6 +47,7 @@ impl AgentBuilder {
             session: None,
             steps: DEFAULT_STEPS,
             event_stream: None,
+            user_preferences: None,
         }
     }
 
@@ -60,6 +62,7 @@ impl AgentBuilder {
             session: None,
             steps: DEFAULT_STEPS,
             event_stream: None,
+            user_preferences: None,
         }
     }
 
@@ -167,6 +170,11 @@ impl AgentBuilder {
         self
     }
 
+    pub fn with_user_preferences(mut self, preferences: Option<String>) -> Self {
+        self.user_preferences = preferences;
+        self
+    }
+
     pub fn with_session(mut self, session: Option<impl Into<AgentSession>>) -> Self {
         self.session = session.map(Into::into);
         self
@@ -200,6 +208,7 @@ impl AgentBuilder {
                 SystemPromptBuilder::new(prompt)
                     .available_tools(&schemas)
                     .tool_guidance(self.action_space.prompt_guidance())
+                    .user_preferences(self.user_preferences)
                     .build()
             }
         };

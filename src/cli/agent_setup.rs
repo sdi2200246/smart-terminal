@@ -71,17 +71,21 @@ mod tests {
             (&predictor, "NextCommand"),
         ] {
             assert!(agent.system_prompt().contains("[FINAL-ANSWER SCHEMA]"));
-            assert!(agent
-                .system_prompt()
-                .contains(&format!("\"title\": \"{schema_name}\"")));
+            assert!(
+                agent
+                    .system_prompt()
+                    .contains(&format!("\"title\": \"{schema_name}\""))
+            );
             assert!(agent.system_prompt().contains("[AVAILABLE TOOLS]"));
             assert!(agent.system_prompt().contains("`wait_job`"));
             assert!(agent.action_space.get("wait_job").is_some());
         }
         assert!(executor.system_prompt().contains("`update_scratchpad`"));
-        assert!(executor
-            .system_prompt()
-            .contains("[AVAILABLE-TOOL GUIDANCE]"));
+        assert!(
+            executor
+                .system_prompt()
+                .contains("[AVAILABLE-TOOL GUIDANCE]")
+        );
         assert!(!planner.system_prompt().contains("`update_scratchpad`"));
         assert!(!predictor.system_prompt().contains("`update_scratchpad`"));
         assert!(executor.system_prompt().contains("complete updated state"));
@@ -115,12 +119,37 @@ mod tests {
         .build();
 
         assert!(executor.action_space.get("update_scratchpad").is_some());
-        assert!(executor
-            .system_prompt()
-            .contains("Before calling `final_answer`, you MUST call `update_scratchpad`"));
+        assert!(
+            executor
+                .system_prompt()
+                .contains("Before calling `final_answer`, you MUST call `update_scratchpad`")
+        );
         assert!(executor.system_prompt().contains("complete updated state"));
-        assert!(!executor
-            .system_prompt()
-            .contains("runtime rejects a final answer"));
+        assert!(
+            !executor
+                .system_prompt()
+                .contains("runtime rejects a final answer")
+        );
+    }
+
+    #[test]
+    fn predictor_prompt_places_saved_user_preferences_ahead_of_final_schema() {
+        let provider = CliToolProvider;
+        let predictor = AgentBuilder::cmd_predictor(
+            Model::with_default_temp(ModelName::GptOss120B),
+            provider.cmd_predictor_tools(),
+            NextCommand::schema(),
+        )
+        .with_user_preferences(Some(
+            "Prefer colorized output flags such as `ip -c` and `jq -C`.".into(),
+        ))
+        .build();
+
+        let prompt = predictor.system_prompt();
+        let preferences = prompt.find("[SAVED USER PREFERENCES]").unwrap();
+        let schema = prompt.find("[FINAL-ANSWER SCHEMA]").unwrap();
+        assert!(preferences < schema);
+        assert!(prompt.contains("Prefer colorized output flags"));
+        assert!(prompt.contains("\"title\": \"NextCommand\""));
     }
 }

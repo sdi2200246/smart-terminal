@@ -11,7 +11,8 @@ pub async fn run(args: NextCmdArgs, config: &RuntimeConfig) {
     let runner = ReactLoop::new_with_policy(provider, ToolPermissionMode::Allow.to_policy());
 
     let prediction = {
-        let mut workflow = NextCmd::new(runner, &mut memory, CliToolProvider);
+        let mut workflow = NextCmd::new(runner, &mut memory, CliToolProvider)
+            .with_user_preferences(config.user_preferences.preferences.clone());
         workflow.run(args.buffer, &config.cwd, &shell_env).await
     };
     if let Err(error) = Presenter::render_prediction(&prediction) {
