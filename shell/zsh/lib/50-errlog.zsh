@@ -77,6 +77,7 @@ _ai_zshexit() {
     _AI_ERR_TEE_PID=0
   fi
 
-  rm -f "$ERR_STREAM" "$ERR_LAST" "$AI_HANDOFF_DIR/investigator-command"
+  rm -f "$ERR_STREAM" "$ERR_LAST" "$AI_HANDOFF_DIR/investigator-command" \
+    "$AI_HANDOFF_DIR/next_cmd_preferences.md"
   rmdir "$AI_HANDOFF_DIR" 2>/dev/null
 }

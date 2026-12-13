@@ -214,6 +214,19 @@ rmdir "$AI_HANDOFF_DIR"
             "Right Arrow did not accept and run the manual suggestion",
         )
 
+    def test_session_preferences_file_is_not_consumed_as_a_suggestion(self):
+        shell, directory = self.start_shell(auto_suggest=False)
+        result = directory / "preferences-check"
+        shell.send(
+            'print -r -- "session preferences" > "$SMART_TERMINAL_SUGGESTION_DIR/next_cmd_preferences.md"; '
+            f'_ai_receive_investigator_suggestion; print -r -- "$AI_LAST_SUGGESTION" > {shlex.quote(str(result))}\r'
+        )
+        self.assertTrue(
+            shell.wait_for(result.exists),
+            "session preferences check did not run",
+        )
+        self.assertEqual(result.read_text(), "\n")
+
     def test_right_arrow_moves_cursor_without_suggestion(self):
         shell, _ = self.start_shell()
         shell.send(b"echo ab\x01" + b"\x1b[C" * 5 + b"X\r")
