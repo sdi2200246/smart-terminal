@@ -9,6 +9,7 @@ This document explains how the project is structured and how the runtime moves f
 - `next-cmd`: suggests the next shell command from context
 - `investigate`: answers questions about the local filesystem, repo, or environment
 - `memory`: stores project-scoped interaction history for future shell suggestions
+- `tune`: manages saved user preferences for command generation, scoped to a terminal session or globally
 
 The project is organized around a clean separation of concerns:
 
@@ -77,10 +78,11 @@ Responsibilities:
 Main files:
 
 - `src/main.rs`, `src/bin/sterm.rs` — `smart-terminal` and `sterm` binary entrypoints
-- `src/cli/cli.rs` — top-level command definitions (`next-cmd`, `memory`, `investigate` / `ask`)
+- `src/cli/cli.rs` — top-level command definitions (`next-cmd`, `memory`, `tune`, `investigate` / `ask`)
+- `src/cli/config.rs` — runtime configuration and saved user-preference resolution
 - `src/cli/entrypoint.rs` — Tokio runtime setup and `Router::dispatch`
 - `src/cli/agent_setup.rs` — `CliToolProvider` wiring concrete tools into workflows
-- `src/cli/cmds/*.rs` — command-specific execution entrypoints
+- `src/cli/cmds/*.rs` — command-specific execution entrypoints, including preference editing in `tune.rs`
 - `src/cli/presenters/*.rs` — unified terminal rendering (`render.rs`), spinner, and approval prompts
 - `src/cli/suggestion_handoff.rs` — Zsh command handoff via `SMART_TERMINAL_SUGGESTION_DIR`
 
@@ -136,6 +138,8 @@ Important files:
 Both stores use the same project-folder index for root resolution, but keep their contents in separate files/directories. Investigator sessions use the resolved root as their key; if no root is registered, they fall back to the current directory. When registering a parent replaces descendant roots, the index retains those old roots as aliases. The investigator store migrates any existing child sessions into the parent session on load and removes the old files after saving the merged history.
 
 The current implementation uses project-keyed JSON files. The CLI composes these adapters with workflows; replacing the file adapter with a database adapter should not require changes to core types or agent workflows.
+
+Saved user preferences are configuration, not project history, and are deliberately kept outside this persistence layer. The CLI resolves session preferences from `$SMART_TERMINAL_SUGGESTION_DIR/next_cmd_preferences.md` and global preferences from `~/.config/smart-terminal/next_cmd_preferences.md` (or `$XDG_CONFIG_HOME/smart-terminal/next_cmd_preferences.md`). Session preferences take precedence over global preferences. These files are independent of project memory and investigation-session stores.
 
 ### 5. Provider layer
 Location: `src/providers`
@@ -235,17 +239,19 @@ The runtime entrypoint is `src/main.rs`.
 2. `Router::dispatch` matches the command:
    - `next-cmd`
    - `memory`
+   - `tune`
    - `investigate`
-3. The CLI uses the shared project-root resolver to identify the registered project root. Investigations load planner/executor history from their separate session store; `next-cmd` loads its own interaction memory through its persistence adapter.
-4. The workflow sets up one or more agents via `AgentBuilder`.
-5. Each agent assembles an `ActionSpace` (combining registered `Capability` tools and `AgentSignal` control signals) and runs `ReactLoop`.
-6. The loop:
+3. The CLI resolves saved user preferences at startup. `next-cmd` receives the resolved preferences; `tune` edits, displays, or clears the preference files through the CLI configuration layer and then returns.
+4. For `next-cmd` and `investigate`, the CLI uses the shared project-root resolver to identify the registered project root. Investigations load planner/executor history from their separate session store; `next-cmd` loads its own interaction memory through its persistence adapter.
+5. The `next-cmd` and `investigate` workflows set up one or more agents via `AgentBuilder`.
+6. Each agent assembles an `ActionSpace` (combining registered `Capability` tools and `AgentSignal` control signals) and runs `ReactLoop`.
+7. The loop:
    - calls the selected LLM
    - receives plan/tool calls
    - partitions calls through `ToolExecutionEngine` into control-plane signals (`SignalDispatcher`) and concurrent background tool jobs (`ToolDispatcher` + `JobEngine`)
    - returns inline outputs for fast tools or pending `Job ID` handles for tools exceeding 1s (collected later via `wait_job`)
    - accepts completion when the agent submits `final_answer` (or structured stop); scratchpad updates are prompt guidance, not a runtime gate
-7. The workflow converts the final agent response into user-facing output, and `main.rs` invokes `runtime.shutdown_background()` so the CLI exits without waiting on any uncollected background tasks.
+8. The workflow converts the final agent response into user-facing output, and `main.rs` invokes `runtime.shutdown_background()` so the CLI exits without waiting on any uncollected background tasks.
 
 ## Command-level behavior
 
@@ -259,6 +265,8 @@ The runtime entrypoint is `src/main.rs`.
 - prior project memory
 
 This feature is the most lightweight and fast path, and it is the one most directly tied to shell interaction.
+
+Before building the predictor prompt, the CLI resolves saved user preferences with session precedence: non-empty session preferences override global preferences; absent or empty session preferences fall back to the global file. The resolved text is framed with command-only guardrails in the prompt builder and passed only to `next-cmd`; investigation prompts are unaffected. `tune` edits the plain Markdown preference files with the user's editor, while session files live in the private Zsh suggestion directory and are removed with it when the shell exits.
 
 ### `investigate`
 
@@ -291,6 +299,10 @@ Typical commands:
 - `smart-terminal memory show`
 - `smart-terminal memory clear`
 - `smart-terminal memory delete`
+
+### `tune`
+
+`tune` manages saved command-generation preferences without mixing them into project memory. Running `smart-terminal tune` opens the editor for the current integrated Zsh session; `smart-terminal tune -g` edits the global preference file. `show` and `clear` are available as subcommands. The editor saves only text above its scissors divider and writes non-empty preferences atomically.
 
 ## Dependency flow
 

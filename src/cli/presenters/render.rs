@@ -214,6 +214,30 @@ pub(crate) fn format_memory_interactions(cwd: &Path, interactions: &[Interaction
     )
 }
 
+pub(crate) fn format_user_preferences(
+    scope: &str,
+    path: &str,
+    preferences: Option<&str>,
+) -> String {
+    let mut body = vec![
+        Line::from(vec![
+            Span::styled("File  ", muted()),
+            Span::styled(path.to_string(), text()),
+        ]),
+        Line::default(),
+        Line::from(Span::styled("Resolved preferences", muted())),
+    ];
+    match preferences {
+        Some(preferences) => body.extend(
+            preferences
+                .lines()
+                .map(|line| Line::from(Span::styled(line.to_string(), text()))),
+        ),
+        None => body.push(Line::from(Span::styled("(none)", muted()))),
+    }
+    panel(CYAN, "USER PREFERENCES", scope, body)
+}
+
 pub(crate) fn format_success(action: &str, detail: &str) -> String {
     let mut spans = vec![
         Span::styled("✓ ", accent(GREEN)),

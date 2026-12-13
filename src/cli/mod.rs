@@ -11,6 +11,7 @@ pub use agent_setup::CliToolProvider;
 pub use cli::{
     Cli, CliPermissionMode, Commands, InvestigateAction, InvestigateArgs,
     InvestigationSessionAction, InvestigationSessionArgs, MemoryAction, MemoryArgs, NextCmdArgs,
+    TuneAction, TuneArgs, TuneScopeArgs,
 };
 pub use config::RuntimeConfig;
 pub use entrypoint::run;

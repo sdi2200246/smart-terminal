@@ -14,6 +14,7 @@ pub struct NextCmd<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory>
     runner: ReactLoop<P>,
     memory: &'a mut M,
     factory: F,
+    user_preferences: Option<String>,
 }
 
 impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P, M, F> {
@@ -22,7 +23,13 @@ impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P
             runner,
             memory,
             factory,
+            user_preferences: None,
         }
+    }
+
+    pub fn with_user_preferences(mut self, preferences: Option<String>) -> Self {
+        self.user_preferences = preferences;
+        self
     }
 
     pub async fn run(
@@ -43,11 +50,12 @@ impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P
             self.factory.cmd_predictor_tools(),
             NextCommand::schema(),
         )
+        .with_user_preferences(self.user_preferences.clone())
         .with_context(context)
         .with_user_prompt(user_prompt)
         .build();
 
-        let prediction = match self.runner.run::<NextCommand>(&mut agent).await {
+        let prediction: NextCommand = match self.runner.run(&mut agent).await {
             Ok(prediction) => prediction,
             Err(error) => {
                 tracing::warn!(error = %error, "next-cmd agent failed");
