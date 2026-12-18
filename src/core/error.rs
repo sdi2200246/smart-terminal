@@ -1,4 +1,12 @@
+use serde_json::Value;
 use thiserror::Error;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RejectedToolCall {
+    pub name: String,
+    pub arguments: Value,
+    pub reason: String,
+}
 
 #[derive(Debug, Error)]
 pub enum ProviderError {
@@ -12,6 +20,7 @@ pub enum ProviderError {
     InvalidToolCall {
         #[source]
         source: anyhow::Error,
+        rejected_call: Option<RejectedToolCall>,
     },
 
     #[error("Malformed model response")]

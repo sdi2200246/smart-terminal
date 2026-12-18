@@ -73,6 +73,7 @@ impl TryFrom<OpenAiResponse> for LlmToolCall {
         let parsed_args: Value =
             serde_json::from_str(&args_str).map_err(|e| OpenAiError::InvalidToolCall {
                 body: e.to_string(),
+                rejected_call: None,
             })?;
 
         Ok(LlmToolCall {

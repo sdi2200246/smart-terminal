@@ -1,6 +1,7 @@
 use super::adapters::to_groq_model_string;
 use crate::core::{
     AgentRequest, AgentResponse, AgentToolCall, CoreAgentSession, LLMProvider, ProviderError,
+    RejectedToolCall,
 };
 use crate::providers::{
     ClientConfig, GenericLlmClient, LlmStructuredOutput, LlmToolCall, OpenAiError, OpenAiRequest,
@@ -50,7 +51,11 @@ impl ProviderCodec for GroqProtocol {
         if status == StatusCode::BAD_REQUEST
             && (body.contains("tool_use_failed") || body.contains("output_parse_failed"))
         {
-            return GroqError::InvalidToolCall { body };
+            let rejected_call = parse_groq_rejected_tool_call(&body);
+            return GroqError::InvalidToolCall {
+                body,
+                rejected_call,
+            };
         }
         GroqError::Protocol { status, body }
     }
@@ -62,6 +67,55 @@ impl ProviderCodec for GroqProtocol {
             GroqError::Network { source: err }
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct GroqErrorEnvelope {
+    error: GroqErrorPayload,
+}
+
+#[derive(serde::Deserialize)]
+struct GroqErrorPayload {
+    message: Option<String>,
+    code: Option<String>,
+    failed_generation: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct GroqFailedGeneration {
+    name: String,
+    arguments: Value,
+}
+
+fn parse_groq_rejected_tool_call(body: &str) -> Option<RejectedToolCall> {
+    let envelope: GroqErrorEnvelope = serde_json::from_str(body).ok()?;
+    let payload = envelope.error;
+    match payload.code.as_deref() {
+        Some("tool_use_failed" | "output_parse_failed") => {}
+        _ => return None,
+    }
+    let failed_gen = payload.failed_generation?;
+    if failed_gen.trim().is_empty() {
+        return None;
+    }
+    let parsed: GroqFailedGeneration = serde_json::from_str(&failed_gen).ok()?;
+    if parsed.name.trim().is_empty() {
+        return None;
+    }
+    let arguments = match parsed.arguments {
+        Value::String(s) => serde_json::from_str::<Value>(&s).unwrap_or(Value::String(s)),
+        other => other,
+    };
+    let reason = payload
+        .message
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or_else(|| "Tool call rejected by Groq".to_string());
+
+    Some(RejectedToolCall {
+        name: parsed.name,
+        arguments,
+        reason,
+    })
 }
 
 #[derive(Clone)]
@@ -232,7 +286,7 @@ mod unit {
         );
 
         match err {
-            GroqError::InvalidToolCall { body } => {
+            GroqError::InvalidToolCall { body, .. } => {
                 assert_eq!(body, "Failed due to tool_use_failed during execution")
             }
             _ => panic!("Expected GroqError::InvalidToolCall, got {:?}", err),
@@ -248,7 +302,7 @@ mod unit {
         );
 
         match err {
-            GroqError::InvalidToolCall { body } => {
+            GroqError::InvalidToolCall { body, .. } => {
                 assert_eq!(body, "Failed due to output_parse_failed in schema")
             }
             _ => panic!("Expected GroqError::InvalidToolCall, got {:?}", err),
@@ -280,5 +334,55 @@ mod unit {
         assert_eq!(call.name(), "git_status");
         assert_eq!(call.id(), "call_test");
         assert_eq!(call.arguments(), json!({"path": "."}));
+    }
+
+    #[test]
+    fn parses_groq_rejected_tool_call_with_failed_generation() {
+        let protocol = GroqProtocol;
+        let body = serde_json::json!({
+            "error": {
+                "message": "Tool call validation failed: attempted to call tool 'json' which was not in request.tools",
+                "type": "invalid_request_error",
+                "code": "tool_use_failed",
+                "failed_generation": "{\"name\": \"json\", \"arguments\": {\"cmd\": \"ls -la\", \"man\": \"List files\", \"scale\": \"Mostly\"}}"
+            }
+        })
+        .to_string();
+
+        let err = protocol.map_status_error(StatusCode::BAD_REQUEST, body);
+        match err {
+            GroqError::InvalidToolCall { rejected_call, .. } => {
+                let rejected = rejected_call.expect("expected parsed rejected_call");
+                assert_eq!(rejected.name, "json");
+                assert_eq!(
+                    rejected.arguments,
+                    json!({"cmd": "ls -la", "man": "List files", "scale": "Mostly"})
+                );
+                assert!(rejected.reason.contains("attempted to call tool 'json'"));
+            }
+            _ => panic!("Expected GroqError::InvalidToolCall, got {:?}", err),
+        }
+    }
+
+    #[test]
+    fn unparseable_failed_generation_falls_back_to_none() {
+        let protocol = GroqProtocol;
+        let body = serde_json::json!({
+            "error": {
+                "message": "Failed to parse output",
+                "type": "invalid_request_error",
+                "code": "output_parse_failed",
+                "failed_generation": "not valid json"
+            }
+        })
+        .to_string();
+
+        let err = protocol.map_status_error(StatusCode::BAD_REQUEST, body);
+        match err {
+            GroqError::InvalidToolCall { rejected_call, .. } => {
+                assert!(rejected_call.is_none());
+            }
+            _ => panic!("Expected GroqError::InvalidToolCall, got {:?}", err),
+        }
     }
 }

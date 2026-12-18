@@ -271,6 +271,8 @@ echo "$GROQ_API_KEY"
 echo "$GEMINI_API_KEY"
 ```
 
+For provider/tool-call troubleshooting, set `SMART_TERMINAL_LOG_LLM_CONTEXT=1` for a run to log full requests, including prompts and tool schemas, to `logs/app.log` beside the executable. These logs may contain sensitive shell context; unset the variable when finished.
+
 ### The shell hook does not appear
 
 Ensure the integration file path is correct and that you ran `source ~/.zshrc` after editing it.

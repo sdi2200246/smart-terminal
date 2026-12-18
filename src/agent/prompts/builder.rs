@@ -138,16 +138,17 @@ impl SystemPromptBuilder {
                     .collect::<Vec<_>>()
                     .join("\n")
             } else if section == PromptSection::Output {
-                let Some(final_answer) = self
+                let Some(output_tool) = self
                     .available_tools
                     .iter()
-                    .find(|tool| tool.name == "final_answer")
+                    .find(|tool| matches!(tool.name.as_str(), "final_answer" | "json"))
                 else {
                     continue;
                 };
                 format!(
-                    "The `final_answer` tool accepts this JSON schema. Follow its field descriptions and constraints exactly:\n{}",
-                    serde_json::to_string_pretty(&final_answer.parameters)
+                    "The `{}` tool accepts this JSON schema. Follow its field descriptions and constraints exactly:\n{}",
+                    output_tool.name,
+                    serde_json::to_string_pretty(&output_tool.parameters)
                         .expect("tool parameters are valid JSON")
                 )
             } else {
@@ -273,8 +274,23 @@ mod tests {
     }
 
     #[test]
-    fn omits_output_contract_without_final_answer_tool_schema() {
+    fn omits_output_contract_without_completion_tool_schema() {
         let prompt = SystemPromptBuilder::new(AgentPrompt::new("worker", &[])).build();
         assert!(!prompt.contains("[FINAL-ANSWER SCHEMA]"));
+    }
+
+    #[test]
+    fn renders_output_contract_for_json_tool() {
+        let tools = [ToolMetaData {
+            name: "json".into(),
+            description: "Submit the final structured result and end the run.".into(),
+            parameters: serde_json::json!({"type": "object"}),
+            safety: ToolSafety::Safe,
+        }];
+        let prompt = SystemPromptBuilder::new(AgentPrompt::new("predictor", &[]))
+            .available_tools(&tools)
+            .build();
+
+        assert!(prompt.contains("The `json` tool accepts this JSON schema."));
     }
 }
