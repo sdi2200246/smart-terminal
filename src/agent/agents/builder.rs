@@ -12,8 +12,8 @@ use crate::agent::prompts::{
 };
 use crate::agent::{
     AgentAction, AgentActionSpace, AgentConversationEvent, AgentLoopHook, AgentSession,
-    AgentSignal, DEFAULT_STEPS, FinalAnswerSignal, UpdateScratchpadSignal, WAIT_JOB_NAME,
-    WaitJobSignal,
+    AgentSignal, DEFAULT_STEPS, FinalAnswerSignal, UpdateScratchpadSignal,
+    WAIT_JOB_NAME, WaitJobSignal,
 };
 use crate::core::{Capability, Model};
 
@@ -69,9 +69,7 @@ impl AgentBuilder {
     pub fn planner(model: Model, tools: Vec<Box<dyn Capability>>, output_schema: Value) -> Self {
         Self::for_prompt(PLANNER_PROMPT, model)
             .with_tools(tools)
-            .with_signals(vec![Box::new(FinalAnswerSignal {
-                properties: output_schema,
-            })])
+            .with_signals(vec![Box::new(FinalAnswerSignal::new(output_schema))])
             .with_hook(Box::new(ToolsRegulator::new()))
     }
 
@@ -80,9 +78,7 @@ impl AgentBuilder {
             .with_tools(tools)
             .with_signals(vec![
                 Box::new(UpdateScratchpadSignal),
-                Box::new(FinalAnswerSignal {
-                    properties: output_schema,
-                }),
+                Box::new(FinalAnswerSignal::new(output_schema)),
             ])
             .with_hook(Box::new(ToolsRegulator::new()))
     }
@@ -94,9 +90,11 @@ impl AgentBuilder {
     ) -> Self {
         Self::for_prompt(CMD_PREDICTOR_PROMPT, model)
             .with_tools(tools)
-            .with_signals(vec![Box::new(FinalAnswerSignal {
-                properties: output_schema,
-            })])
+            .with_signals(vec![Box::new(
+                FinalAnswerSignal::new(output_schema)
+                    .with_name("json")
+                    .with_description("Submit the final structured result and end the run."),
+            )])
     }
 
     pub fn with_action_space(mut self, action_space: AgentActionSpace) -> Self {

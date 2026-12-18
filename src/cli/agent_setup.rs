@@ -89,17 +89,14 @@ mod tests {
         assert!(!planner.system_prompt().contains("`update_scratchpad`"));
         assert!(!predictor.system_prompt().contains("`update_scratchpad`"));
         assert!(executor.system_prompt().contains("complete updated state"));
-        for tool in [
-            "git_diff_staged",
-            "docker",
-            "final_answer",
-            "read_last_error",
-        ] {
+        for tool in ["git_diff_staged", "docker", "json", "read_last_error"] {
             assert!(
                 predictor.system_prompt().contains(&format!("`{tool}`")),
                 "predictor prompt is missing the registered {tool} tool"
             );
         }
+        assert!(predictor.action_space.get("json").is_some());
+        assert!(predictor.action_space.get("final_answer").is_none());
         assert!(predictor.system_prompt().contains("staged changes"));
         assert!(predictor.system_prompt().contains("captured stderr"));
 

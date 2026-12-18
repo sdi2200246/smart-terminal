@@ -25,7 +25,7 @@ The `Context:` system message may include:
 Treat provided context values as ground truth. Use only the fields present in the context.
 "####;
 
-pub const FINAL_ANSWER_DESCRIPTION: &str = "Submits the final, structured JSON response to the user. Use this tool when you have successfully gathered all required information and are ready to end the loop.";
+pub const FINAL_ANSWER_DESCRIPTION: &str = "Submits the final_answer to the user  Use this tool when you have successfully gathered all required information and are ready answer to the user.";
 
 pub fn format_user_preferences(preferences: &str) -> String {
     format!(

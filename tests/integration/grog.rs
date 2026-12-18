@@ -95,3 +95,67 @@
 //         assert!(!parsed.man.is_empty());
 //     }
 // }
+
+#[tokio::test]
+#[ignore = "requires GROQ_API_KEY"]
+async fn groq_recovers_from_rejected_tool_call_context() {
+    use serde_json::json;
+    use smart_terminal::core::{
+        AgentRequest, ConversationEvent, CoreAgentSession, LLMProvider, Model, ModelName,
+        ToolCall, ToolMetaData, ToolResult, ToolSafety,
+    };
+    use smart_terminal::providers::GroqClient;
+
+    dotenv::dotenv().ok();
+    let client = GroqClient::pooled();
+    let model = Model::with_default_temp(ModelName::GptOss120B);
+
+    let session = CoreAgentSession {
+        events: vec![
+            ConversationEvent::System(
+                "You are a helpful assistant. Always call the `final_answer` tool.".into(),
+            ),
+            ConversationEvent::User("Say hello".into()),
+            ConversationEvent::ToolCalls(vec![ToolCall::new(
+                "json",
+                json!({ "greeting": "hello" }),
+                "rejected_call_0",
+            )]),
+            ConversationEvent::ToolResults(vec![ToolResult::new(
+                "json",
+                "Tool call rejected by provider before execution: Tool call validation failed: attempted to call tool 'json' which was not in request.tools",
+                "rejected_call_0",
+            )]),
+        ],
+        scratchpad: None,
+    };
+
+    let tools = vec![ToolMetaData {
+        name: "final_answer".into(),
+        description: "Submit the final answer.".into(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "greeting": { "type": "string" }
+            },
+            "required": ["greeting"],
+            "additionalProperties": false
+        }),
+        safety: ToolSafety::Safe,
+    }];
+
+    let req = AgentRequest {
+        model: &model,
+        session: &session,
+        tools_metadata: &tools,
+    };
+
+    let response = client
+        .complete(req)
+        .await
+        .expect("Groq should accept synthetic rejected ToolCalls + ToolResults and recover");
+
+    println!("Groq recovered with call: {:?}", response.calls()[0]);
+    assert_eq!(response.calls().len(), 1);
+    assert_eq!(response.calls()[0].name(), "final_answer");
+}

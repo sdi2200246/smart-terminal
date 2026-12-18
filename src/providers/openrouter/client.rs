@@ -55,7 +55,10 @@ impl ProviderCodec for OpenRouterProtocol {
                 || body.contains("tool_call")
                 || body.contains("function"))
         {
-            return OpenAiError::InvalidToolCall { body };
+            return OpenAiError::InvalidToolCall {
+                body,
+                rejected_call: None,
+            };
         }
         OpenAiError::Protocol { status, body }
     }
@@ -246,7 +249,7 @@ mod tests {
         );
 
         match err {
-            OpenAiError::InvalidToolCall { body } => {
+            OpenAiError::InvalidToolCall { body, .. } => {
                 assert_eq!(body, "invalid function tool_call parameters");
             }
             _ => panic!("Expected OpenAiError::InvalidToolCall, got {:?}", err),

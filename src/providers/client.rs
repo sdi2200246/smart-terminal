@@ -52,6 +52,22 @@ impl<P: ProviderCodec> GenericLlmClient<P> {
     }
 
     async fn call_llm(&self, req: &P::Request) -> Result<P::Response, P::Error> {
+        if tracing::enabled!(tracing::Level::DEBUG)
+            && std::env::var_os("SMART_TERMINAL_LOG_LLM_CONTEXT")
+                .is_some_and(|value| value == std::ffi::OsStr::new("1"))
+        {
+            match serde_json::to_string(req) {
+                Ok(context) => tracing::debug!(
+                    request_context = %context,
+                    "LLM request context"
+                ),
+                Err(error) => tracing::error!(
+                    error = %error,
+                    "Failed to serialize LLM request context for diagnostics"
+                ),
+            }
+        }
+
         let url = format!(
             "{}{}",
             self.config.base_url,

@@ -1,4 +1,4 @@
-use crate::core::ProviderError;
+use crate::core::{ProviderError, RejectedToolCall};
 use reqwest::StatusCode;
 use thiserror::Error;
 
@@ -20,7 +20,10 @@ pub enum OpenAiError {
     TokenLimit { body: String },
 
     #[error("Invalid tool call from model: {body}")]
-    InvalidToolCall { body: String },
+    InvalidToolCall {
+        body: String,
+        rejected_call: Option<RejectedToolCall>,
+    },
 
     #[error("Malformed model response: {source}")]
     MalformedResponse {
@@ -41,8 +44,12 @@ impl From<OpenAiError> for ProviderError {
             OpenAiError::TokenLimit { .. } => ProviderError::TokenLimit {
                 source: anyhow::anyhow!(e),
             },
-            OpenAiError::InvalidToolCall { .. } => ProviderError::InvalidToolCall {
-                source: anyhow::anyhow!(e),
+            OpenAiError::InvalidToolCall {
+                ref body,
+                ref rejected_call,
+            } => ProviderError::InvalidToolCall {
+                rejected_call: rejected_call.clone(),
+                source: anyhow::anyhow!("Invalid tool call from model: {body}"),
             },
             OpenAiError::MalformedResponse { .. } => ProviderError::MalformedResponse {
                 source: anyhow::anyhow!(e),
