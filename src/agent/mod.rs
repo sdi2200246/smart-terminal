@@ -20,7 +20,8 @@ pub use patterns::{
 pub use session::{AgentConversationEvent, AgentSession, SessionBuilder, DEFAULT_STEPS};
 pub use signals::{
     ActionSpaceError, AgentAction, AgentActionSpace, AgentLoopControl, AgentSignal,
-    AgentSignalContext, AgentSignalInvocation, AgentSignalOutcome, FinalAnswerSignal, ModelCall,
-    ToolInvocation, UpdateScratchpadSignal, WaitJobSignal, WAIT_JOB_NAME,
+    AgentSignalContext, AgentSignalInvocation, AgentSignalOutcome, FinalAnswerSignal,
+    ModelCall, ToolInvocation, UpdateScratchpadSignal, WAIT_JOB_NAME,
+    WaitJobSignal,
 };
 pub use workflows::{Investigator, InvestigatorToolFactory, NextCmd, NextCmdToolFactory};

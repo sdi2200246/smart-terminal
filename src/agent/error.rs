@@ -15,9 +15,6 @@ pub enum AgentError {
     #[error("Agent exhausted all steps without reaching a final answer")]
     StepsExhausted,
 
-    #[error("Contract schema is invalid: {0}")]
-    InvalidContract(String),
-
     #[error("Final answer does not satisfy the expected schema")]
     ScheemaViolation,
 }

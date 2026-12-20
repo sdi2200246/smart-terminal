@@ -5,18 +5,44 @@ use crate::tools::ToolError;
 use serde_json::Value;
 
 pub struct FinalAnswerSignal {
+    name: &'static str,
+    description: &'static str,
     pub properties: Value,
+}
+
+impl FinalAnswerSignal {
+    pub fn new(properties: Value) -> Self {
+        Self {
+            name: "final_answer",
+            description: FINAL_ANSWER_DESCRIPTION,
+            properties,
+        }
+    }
+
+    pub fn with_name(mut self, name: &'static str) -> Self {
+        self.name = name;
+        self
+    }
+
+    pub fn with_description(mut self, description: &'static str) -> Self {
+        self.description = description;
+        self
+    }
+
+    pub fn get_name(&self) -> &'static str {
+        self.name
+    }
 }
 
 impl AgentSignal for FinalAnswerSignal {
     fn name(&self) -> &'static str {
-        "final_answer"
+        self.name
     }
 
     fn metadata(&self) -> ToolMetaData {
         ToolMetaData {
             name: self.name().into(),
-            description: FINAL_ANSWER_DESCRIPTION.into(),
+            description: self.description.into(),
             parameters: self.properties.clone(),
             safety: ToolSafety::Safe,
         }
@@ -27,27 +53,30 @@ impl AgentSignal for FinalAnswerSignal {
         args: Value,
         _ctx: &mut AgentSignalContext<'_>,
     ) -> Result<AgentSignalOutcome, ToolError> {
-        let validator = jsonschema::validator_for(&self.properties).map_err(|e| {
-            ToolError::ArgumentsParsing {
-                source: anyhow::anyhow!("Invalid contract schema: {}", e),
-            }
+        finish_with_schema(&self.properties, args)
+    }
+}
+
+fn finish_with_schema(properties: &Value, args: Value) -> Result<AgentSignalOutcome, ToolError> {
+    let validator =
+        jsonschema::validator_for(properties).map_err(|e| ToolError::ArgumentsParsing {
+            source: anyhow::anyhow!("Invalid contract schema: {}", e),
         })?;
 
-        if validator.is_valid(&args) {
-            let result = args.to_string();
-            Ok(AgentSignalOutcome {
-                result,
-                control: AgentLoopControl::Finish(args),
-            })
-        } else {
-            let errors: Vec<String> = validator
-                .iter_errors(&args)
-                .map(|e| e.to_string())
-                .collect();
-            Err(ToolError::ArgumentsParsing {
-                source: anyhow::anyhow!("Contract violation: {}", errors.join(", ")),
-            })
-        }
+    if validator.is_valid(&args) {
+        let result = args.to_string();
+        Ok(AgentSignalOutcome {
+            result,
+            control: AgentLoopControl::Finish(args),
+        })
+    } else {
+        let errors: Vec<String> = validator
+            .iter_errors(&args)
+            .map(|e| e.to_string())
+            .collect();
+        Err(ToolError::ArgumentsParsing {
+            source: anyhow::anyhow!("Contract violation: {}", errors.join(", ")),
+        })
     }
 }
 
@@ -74,13 +103,10 @@ mod tests {
     }
 
     fn final_answer_signal(schema: Value) -> FinalAnswerSignal {
-        FinalAnswerSignal { properties: schema }
+        FinalAnswerSignal::new(schema)
     }
 
-    fn run_signal(
-        signal: &FinalAnswerSignal,
-        args: Value,
-    ) -> Result<AgentSignalOutcome, ToolError> {
+    fn run_signal(signal: &impl AgentSignal, args: Value) -> Result<AgentSignalOutcome, ToolError> {
         let mut agent =
             AgentBuilder::base("test", Model::with_default_temp(ModelName::GptOss120B)).build();
         let job_store = crate::multithreading::JobStore::new();
@@ -147,5 +173,18 @@ mod tests {
         let meta = signal.metadata();
         assert_eq!(meta.name, "final_answer");
         assert_eq!(meta.parameters, schema);
+    }
+
+    #[test]
+    fn custom_name_final_answer_uses_configured_name_and_finishes() {
+        let signal = FinalAnswerSignal::new(Script::schema())
+            .with_name("json")
+            .with_description("Submit the final structured result and end the run.");
+        let args = json!({ "_script": "echo hello" });
+        let outcome = run_signal(&signal, args.clone()).unwrap();
+
+        assert_eq!(signal.get_name(), "json");
+        assert_eq!(signal.metadata().name, "json");
+        assert_eq!(outcome.control, AgentLoopControl::Finish(args));
     }
 }

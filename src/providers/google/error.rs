@@ -43,6 +43,7 @@ impl From<GoogleError> for ProviderError {
             },
             GoogleError::InvalidToolCall { .. } => ProviderError::InvalidToolCall {
                 source: anyhow::anyhow!(e),
+                rejected_call: None,
             },
             GoogleError::MalformedResponse { .. } => ProviderError::MalformedResponse {
                 source: anyhow::anyhow!(e),

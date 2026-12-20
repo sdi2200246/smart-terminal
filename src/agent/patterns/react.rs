@@ -2,7 +2,10 @@ use crate::agent::prompts::STRUCTURING_SYSTEM_PROMPT;
 use crate::agent::{
     Agent, AgentConversationEvent, AgentError, AgentState, ToolExecutionEngine, ToolExecutionPolicy,
 };
-use crate::core::{AgentRequest, AgentResponse, CoreAgentSession, LLMProvider, ProviderError};
+use crate::core::{
+    AgentRequest, AgentResponse, CoreAgentSession, LLMProvider, ProviderError, RejectedToolCall,
+    ToolCall, ToolResult,
+};
 use crate::utils::FlatSchema;
 
 use serde::de::DeserializeOwned;
@@ -101,28 +104,24 @@ impl<P: LLMProvider> ReactLoop<P> {
 
         match self.provider.complete(request).await {
             Ok(response) => Ok(Some(response)),
-            Err(ProviderError::InvalidToolCall { source }) => {
+            Err(ProviderError::InvalidToolCall {
+                source,
+                rejected_call,
+            }) => {
                 agent.hooks.on_invalid_tool_call(&source.to_string());
-                agent
-                    .session
-                    .push_event(AgentConversationEvent::System(format!(
-                        "[ERROR]:{}",
-                        source
-                    )));
+                match rejected_call {
+                    Some(rejected) => push_rejected_tool_call(agent, rejected),
+                    None => push_system_error(agent, &source),
+                }
                 Ok(None)
             }
             Err(ProviderError::MalformedResponse { source }) => {
                 agent.hooks.on_provider_error(&source.to_string());
-                agent
-                    .session
-                    .push_event(AgentConversationEvent::System(format!(
-                        "[ERROR]:{}",
-                        source
-                    )));
+                push_system_error(agent, &source);
                 Ok(None)
             }
             Err(e) => {
-                agent.hooks.on_provider_error(&e.to_string());
+                agent.hooks.on_provider_error(&format!("{e:?}"));
                 Err(e.into())
             }
         }
@@ -154,6 +153,36 @@ impl<P: LLMProvider> ReactLoop<P> {
         agent.hooks.on_structuring_complete();
         Ok(typed)
     }
+}
+
+fn push_rejected_tool_call(agent: &mut Agent, rejected: RejectedToolCall) {
+    let call_id = format!("rejected_call_{}", agent.session.events.len());
+    agent
+        .session
+        .push_event(AgentConversationEvent::ToolCalls(vec![ToolCall::new(
+            rejected.name.clone(),
+            rejected.arguments,
+            call_id.clone(),
+        )]));
+    agent
+        .session
+        .push_event(AgentConversationEvent::ToolResults(vec![ToolResult::new(
+            rejected.name,
+            format!(
+                "Tool call rejected by provider before execution: {}",
+                rejected.reason
+            ),
+            call_id,
+        )]));
+}
+
+fn push_system_error(agent: &mut Agent, source: &anyhow::Error) {
+    agent
+        .session
+        .push_event(AgentConversationEvent::System(format!(
+            "[ERROR]:{}",
+            source
+        )));
 }
 
 #[cfg(test)]
@@ -322,14 +351,103 @@ mod tests {
     async fn final_answer_signal_ends_react_loop_with_value() {
         let mut runner = ReactLoop::new(FinalAnswerSignalProvider);
         let mut agent = AgentBuilder::base("test", Model::with_default_temp(ModelName::GptOss120B))
-            .with_signals(vec![Box::new(FinalAnswerSignal {
-                properties: NextCommand::schema(),
-            })])
+            .with_signals(vec![Box::new(FinalAnswerSignal::new(NextCommand::schema()))])
             .with_user_prompt("status")
             .build();
 
         let result: NextCommand = runner.run(&mut agent).await.unwrap();
         assert_eq!(result.cmd, "git status");
         assert_eq!(result.man, "Check status.");
+    }
+
+    #[tokio::test]
+    async fn invalid_tool_call_with_rejected_call_appends_paired_events() {
+        use crate::core::RejectedToolCall;
+
+        struct RejectedCallProvider;
+        impl LLMProvider for RejectedCallProvider {
+            async fn complete(&self, _req: AgentRequest<'_>) -> Result<AgentResponse, ProviderError> {
+                Err(ProviderError::InvalidToolCall {
+                    source: anyhow::anyhow!("rejected"),
+                    rejected_call: Some(RejectedToolCall {
+                        name: "json".into(),
+                        arguments: json!({"cmd": "ls"}),
+                        reason: "tool 'json' not in request.tools".into(),
+                    }),
+                })
+            }
+
+            async fn complete_structured(
+                &self,
+                _session: &CoreAgentSession,
+                _schema: Value,
+            ) -> Result<Value, ProviderError> {
+                unreachable!()
+            }
+        }
+
+        let mut runner = ReactLoop::new(RejectedCallProvider);
+        let mut agent = AgentBuilder::base("test", Model::with_default_temp(ModelName::GptOss120B))
+            .with_user_prompt("status")
+            .build();
+
+        let res = runner.call_llm(&mut agent).await.unwrap();
+        assert!(res.is_none());
+
+        let len = agent.session.events.len();
+        assert!(len >= 2);
+        match (&agent.session.events[len - 2], &agent.session.events[len - 1]) {
+            (
+                AgentConversationEvent::ToolCalls(calls),
+                AgentConversationEvent::ToolResults(results),
+            ) => {
+                assert_eq!(calls.len(), 1);
+                assert_eq!(results.len(), 1);
+                assert_eq!(calls[0].name, "json");
+                assert_eq!(calls[0].arguments, json!({"cmd": "ls"}));
+                assert_eq!(calls[0].id, results[0].id);
+                assert!(results[0]
+                    .result
+                    .contains("Tool call rejected by provider before execution"));
+                assert!(results[0].result.contains("tool 'json' not in request.tools"));
+            }
+            other => panic!("Expected paired ToolCalls and ToolResults, got {:?}", other),
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_tool_call_without_rejected_call_appends_system_fallback() {
+        struct UnparseableRejectedProvider;
+        impl LLMProvider for UnparseableRejectedProvider {
+            async fn complete(&self, _req: AgentRequest<'_>) -> Result<AgentResponse, ProviderError> {
+                Err(ProviderError::InvalidToolCall {
+                    source: anyhow::anyhow!("unparseable"),
+                    rejected_call: None,
+                })
+            }
+
+            async fn complete_structured(
+                &self,
+                _session: &CoreAgentSession,
+                _schema: Value,
+            ) -> Result<Value, ProviderError> {
+                unreachable!()
+            }
+        }
+
+        let mut runner = ReactLoop::new(UnparseableRejectedProvider);
+        let mut agent = AgentBuilder::base("test", Model::with_default_temp(ModelName::GptOss120B))
+            .with_user_prompt("status")
+            .build();
+
+        let res = runner.call_llm(&mut agent).await.unwrap();
+        assert!(res.is_none());
+
+        match agent.session.events.last() {
+            Some(AgentConversationEvent::System(msg)) => {
+                assert!(msg.contains("unparseable"));
+            }
+            other => panic!("Expected System fallback event, got {:?}", other),
+        }
     }
 }
