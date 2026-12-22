@@ -229,7 +229,7 @@ mod tests {
     use super::*;
     use crate::agent::{
         Agent, AgentBuilder, AgentConversationEvent, AgentEvent, AgentLoopControl, AgentSignal,
-        AgentSignalContext, AgentSignalOutcome, UpdateScratchpadSignal,
+        AgentSignalContext, AgentSignalOutcome, UpdateScratchpadSignal,WaitJobSignal
     };
     use crate::core::{Capability, Model, ModelName, NoArgs, ToolMetaData, ToolSafety};
     use crate::define_signal;
@@ -309,6 +309,7 @@ mod tests {
             Model::with_default_temp(ModelName::GptOss120B),
         )
         .with_tools(tools)
+        .with_signals(vec![Box::new(WaitJobSignal)])
     }
 
     fn test_agent(tools: Vec<Box<dyn Capability>>) -> Agent {

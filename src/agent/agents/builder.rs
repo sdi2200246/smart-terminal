@@ -77,6 +77,7 @@ impl AgentBuilder {
         Self::for_prompt(EXECUTOR_PROMPT, model)
             .with_tools(tools)
             .with_signals(vec![
+                Box::new(WaitJobSignal),
                 Box::new(UpdateScratchpadSignal),
                 Box::new(FinalAnswerSignal::new(output_schema)),
             ])
@@ -103,25 +104,16 @@ impl AgentBuilder {
     }
 
     pub fn with_tools(mut self, tools: Vec<Box<dyn Capability>>) -> Self {
-        let has_tools = !tools.is_empty();
         for tool in tools {
             self.action_space
                 .register_tool(Arc::from(tool))
                 .expect("duplicate tool registration");
-        }
-        if has_tools && self.action_space.get(WAIT_JOB_NAME).is_none() {
-            self.action_space
-                .register_signal(Arc::new(WaitJobSignal))
-                .expect("wait_job signal registration");
         }
         self
     }
 
     pub fn with_signals(mut self, signals: Vec<Box<dyn AgentSignal>>) -> Self {
         for sig in signals {
-            if sig.name() == WAIT_JOB_NAME && self.action_space.get(WAIT_JOB_NAME).is_some() {
-                continue;
-            }
             self.action_space
                 .register_signal(Arc::from(sig))
                 .expect("duplicate signal registration");

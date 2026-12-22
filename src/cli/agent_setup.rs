@@ -1,6 +1,6 @@
 use crate::agent::{InvestigatorToolFactory, NextCmdToolFactory};
 use crate::core::Capability;
-use crate::tools::{Bash, Docker, GitDiffStaged, ReadDir, ReadFile, ReadLastError};
+use crate::tools::{Bash, GitDiffStaged, ReadDir, ReadFile, ReadLastError};
 
 pub struct CliToolProvider;
 
@@ -18,7 +18,6 @@ impl NextCmdToolFactory for CliToolProvider {
     fn cmd_predictor_tools(&self) -> Vec<Box<dyn Capability>> {
         vec![
             Box::new(GitDiffStaged),
-            Box::new(Docker),
             Box::new(ReadLastError),
         ]
     }
@@ -77,8 +76,7 @@ mod tests {
                     .contains(&format!("\"title\": \"{schema_name}\""))
             );
             assert!(agent.system_prompt().contains("[AVAILABLE TOOLS]"));
-            assert!(agent.system_prompt().contains("`wait_job`"));
-            assert!(agent.action_space.get("wait_job").is_some());
+
         }
         assert!(executor.system_prompt().contains("`update_scratchpad`"));
         assert!(
@@ -89,7 +87,7 @@ mod tests {
         assert!(!planner.system_prompt().contains("`update_scratchpad`"));
         assert!(!predictor.system_prompt().contains("`update_scratchpad`"));
         assert!(executor.system_prompt().contains("complete updated state"));
-        for tool in ["git_diff_staged", "docker", "json", "read_last_error"] {
+        for tool in ["git_diff_staged", "json", "read_last_error"] {
             assert!(
                 predictor.system_prompt().contains(&format!("`{tool}`")),
                 "predictor prompt is missing the registered {tool} tool"
@@ -99,6 +97,10 @@ mod tests {
         assert!(predictor.action_space.get("final_answer").is_none());
         assert!(predictor.system_prompt().contains("staged changes"));
         assert!(predictor.system_prompt().contains("captured stderr"));
+
+        assert!(planner.action_space.get("wait_job").is_none());
+        assert!(executor.action_space.get("wait_job").is_some());
+        assert!(predictor.action_space.get("wait_job").is_none());
 
         print_complete_prompt("PLANNER", planner);
         print_complete_prompt("EXECUTOR", executor);
