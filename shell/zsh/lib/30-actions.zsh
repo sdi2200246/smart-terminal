@@ -99,7 +99,7 @@ ai_accept_suggestion() {
 }
 
 ai_accept_or_forward() {
-  if [[ -n "$AI_LAST_SUGGESTION" ]]; then
+  if [[ -n "$AI_LAST_SUGGESTION" ]] && (( CURSOR == $#BUFFER )) ; then
     local previous_buffer="$BUFFER"
     ai_accept_suggestion
     [[ "$BUFFER" != "$previous_buffer" ]] && return
