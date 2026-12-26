@@ -12,6 +12,7 @@ pub async fn run(args: MemoryArgs, config: &RuntimeConfig) {
         MemoryAction::Delete => delete(&mut memory, &config.cwd),
         MemoryAction::Clear => clear(&mut memory, &config.cwd),
         MemoryAction::Show => show(&mut memory, &config.cwd),
+        MemoryAction::MarkUsed { cmd } => mark_used(&mut memory, &config.cwd, &cmd),
     };
 
     if let Err(e) = result {
@@ -50,5 +51,13 @@ fn show(memory: &mut NextCmdMemory, cwd: &Path) -> Result<(), PersistenceError> 
 
     let conv = memory.current().expect("loaded");
     Presenter::render_memory_interactions(cwd, &conv.interactions);
+    Ok(())
+}
+
+fn mark_used(memory: &mut NextCmdMemory, cwd: &Path, cmd: &str) -> Result<(), PersistenceError> {
+    if !memory.load(cwd)? {
+        return Ok(());
+    }
+    let _ = memory.mark_last_used(cmd)?;
     Ok(())
 }

@@ -556,6 +556,7 @@ async fn run_single_iteration(
                 user_input: (*user).into(),
                 predicted_cmd: (*cmd).into(),
                 timestamp: 0,
+                used: false,
             })
             .map_err(|e| format!("seed history error: {e}"))?;
     }

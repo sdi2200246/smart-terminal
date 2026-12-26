@@ -198,11 +198,17 @@ pub(crate) fn format_memory_interactions(cwd: &Path, interactions: &[Interaction
         .iter()
         .enumerate()
         .map(|(index, entry)| {
+            let (status_label, status_style) = if entry.used {
+                ("[used]", accent(GREEN))
+            } else {
+                ("[not used]", muted())
+            };
             Line::from(vec![
                 Span::styled(format!("{:>2}  ", index + 1), accent(CYAN)),
                 Span::styled(entry.user_input.trim().to_string(), text()),
                 Span::styled("  →  ", muted()),
                 Span::styled(entry.predicted_cmd.clone(), strong()),
+                Span::styled(format!("  {status_label}"), status_style),
             ])
         })
         .collect();

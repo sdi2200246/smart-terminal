@@ -83,7 +83,10 @@ ai_accept_suggestion() {
       return
     fi
 
-    BUFFER="$AI_LAST_SUGGESTION"
+    local accepted_cmd="$AI_LAST_SUGGESTION"
+    local -i from_investigator=$AI_EMPTY_BUFFER_ONLY
+
+    BUFFER="$accepted_cmd"
     CURSOR=${#BUFFER}
     AI_LAST_AUTO_BUFFER="$BUFFER"
     AI_LAST_EVAL_BUFFER="$BUFFER"
@@ -95,6 +98,10 @@ ai_accept_suggestion() {
     POSTDISPLAY=""
     region_highlight=()
     zle redisplay
+
+    if (( ! from_investigator )) && [[ -n "$accepted_cmd" ]]; then
+      ( smart-terminal memory mark-used "$accepted_cmd" </dev/null >/dev/null 2>&1 &! )
+    fi
   fi
 }
 

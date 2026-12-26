@@ -29,6 +29,8 @@ pub struct Interaction {
     pub user_input: String,
     pub predicted_cmd: String,
     pub timestamp: u64,
+    #[serde(default)]
+    pub used: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +51,7 @@ pub trait Memory: Send + Sync {
     fn load(&mut self, cwd: &Path) -> Result<bool, PersistenceError>;
     fn current(&self) -> Option<&Conversation>;
     fn append(&mut self, entry: Interaction) -> Result<(), PersistenceError>;
+    fn mark_last_used(&mut self, predicted_cmd: &str) -> Result<bool, PersistenceError>;
     fn register(&mut self, cwd: &Path) -> Result<(), PersistenceError>;
     fn unregister(&mut self, cwd: &Path) -> Result<(), PersistenceError>;
     fn clear(&mut self) -> Result<(), PersistenceError>;
@@ -105,7 +108,16 @@ mod tests {
             user_input: input.into(),
             predicted_cmd: cmd.into(),
             timestamp: 0,
+            used: false,
         }
+    }
+
+    #[test]
+    fn legacy_interaction_without_used_defaults_to_false() {
+        let legacy: Interaction =
+            serde_json::from_str(r#"{"user_input":"ls","predicted_cmd":"ls -la","timestamp":1}"#)
+                .unwrap();
+        assert!(!legacy.used);
     }
 
     #[test]

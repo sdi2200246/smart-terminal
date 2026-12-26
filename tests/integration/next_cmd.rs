@@ -77,6 +77,7 @@ async fn run_case_with_history<P: LLMProvider + Clone>(
                 user_input: (*user).into(),
                 predicted_cmd: (*cmd).into(),
                 timestamp: 0,
+                used: false,
             })
             .expect("seed");
     }

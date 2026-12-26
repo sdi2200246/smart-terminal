@@ -99,6 +99,12 @@ pub enum MemoryAction {
     Clear,
     /// Print the current folder's stored interactions
     Show,
+    /// Mark the most recent matching interaction as accepted/used
+    #[command(hide = true)]
+    MarkUsed {
+        /// The accepted command text to match against stored predictions
+        cmd: String,
+    },
 }
 
 #[derive(Args)]
@@ -235,6 +241,18 @@ mod tests {
                 action: Some(TuneAction::Clear),
                 scope: TuneScopeArgs { global: true, .. }
             })
+        ));
+    }
+
+    #[test]
+    fn parses_memory_mark_used_action() {
+        assert!(matches!(
+            Cli::try_parse_from(["agent", "memory", "mark-used", "git status"])
+                .unwrap()
+                .command,
+            Commands::Memory(MemoryArgs {
+                action: MemoryAction::MarkUsed { cmd }
+            }) if cmd == "git status"
         ));
     }
 }

@@ -68,6 +68,7 @@ impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P
                 user_input: input.clone(),
                 predicted_cmd: prediction.cmd.clone(),
                 timestamp: now_secs(),
+                used: false,
             };
             if let Err(e) = self.memory.append(entry) {
                 tracing::warn!(error = %e, "failed to persist interaction");
@@ -84,8 +85,9 @@ fn build_user_prompt(input: &str, history: Option<&Conversation>) -> String {
         if !conv.interactions.is_empty() {
             out.push_str("Recent interactions in this project (most recent last):\n");
             for entry in &conv.interactions {
+                let status = if entry.used { "used" } else { "not used" };
                 out.push_str(&format!(
-                    "  user: {}\n  cmd:  {}\n",
+                    "  user: {}\n  cmd:  {} [{status}]\n",
                     entry.user_input.trim(),
                     entry.predicted_cmd
                 ));
@@ -183,11 +185,12 @@ mod tests {
         }
     }
 
-    fn seed_interaction(input: &str, cmd: &str) -> Interaction {
+    fn seed_interaction(input: &str, cmd: &str, used: bool) -> Interaction {
         Interaction {
             user_input: input.into(),
             predicted_cmd: cmd.into(),
             timestamp: 0,
+            used,
         }
     }
 
@@ -243,7 +246,10 @@ mod tests {
         let context = serde_json::json!({"cwd": cwd});
         memory.register(cwd).unwrap();
         memory
-            .append(seed_interaction("git st", "git status"))
+            .append(seed_interaction("git st", "git status", true))
+            .unwrap();
+        memory
+            .append(seed_interaction("commit changes", "git commit -m \"wip\"", false))
             .unwrap();
 
         let (provider, captured) = MockProvider::new("git diff");
@@ -256,8 +262,12 @@ mod tests {
 
         let prompt = captured.lock().unwrap()[0].clone();
         assert!(
-            prompt.contains("git status"),
-            "prior cmd missing from prompt:\n{prompt}"
+            prompt.contains("git status [used]"),
+            "used prior cmd tag missing from prompt:\n{prompt}"
+        );
+        assert!(
+            prompt.contains("git commit -m \"wip\" [not used]"),
+            "not used prior cmd tag missing from prompt:\n{prompt}"
         );
         assert!(
             prompt.contains("git df"),

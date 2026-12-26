@@ -118,6 +118,30 @@ impl Memory for NextCmdMemory {
         self.persist()
     }
 
+    fn mark_last_used(&mut self, predicted_cmd: &str) -> Result<bool, PersistenceError> {
+        let target = predicted_cmd.trim();
+        if target.is_empty() {
+            return Ok(false);
+        }
+        let Some(conv) = self.conversation.as_mut() else {
+            return Ok(false);
+        };
+        let Some(entry) = conv
+            .interactions
+            .iter_mut()
+            .rev()
+            .find(|e| e.predicted_cmd.trim() == target)
+        else {
+            return Ok(false);
+        };
+        if entry.used {
+            return Ok(false);
+        }
+        entry.used = true;
+        self.persist()?;
+        Ok(true)
+    }
+
     fn register(&mut self, cwd: &Path) -> Result<(), PersistenceError> {
         let mut index = self.load_index()?;
         let cwd_owned = cwd.to_path_buf();
@@ -229,7 +253,44 @@ mod tests {
             user_input: input.into(),
             predicted_cmd: cmd.into(),
             timestamp: 0,
+            used: false,
         }
+    }
+
+    #[test]
+    fn mark_last_used_flips_flag_and_persists() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().to_path_buf();
+
+        let mut mem = NextCmdMemory::new(&root);
+        mem.register(Path::new("/proj/foo")).unwrap();
+        mem.append(entry("git st", "git status")).unwrap();
+        mem.append(entry("list", "ls -la")).unwrap();
+
+        let updated = mem.mark_last_used("git status").unwrap();
+        assert!(updated);
+        assert!(mem.current().unwrap().interactions[0].used);
+        assert!(!mem.current().unwrap().interactions[1].used);
+
+        let mut reloaded = NextCmdMemory::new(&root);
+        assert!(reloaded.load(Path::new("/proj/foo")).unwrap());
+        assert!(reloaded.current().unwrap().interactions[0].used);
+        assert!(!reloaded.current().unwrap().interactions[1].used);
+    }
+
+    #[test]
+    fn mark_last_used_ignores_non_matching_already_used_or_unloaded() {
+        let (mut mem, _tmp) = fresh();
+        assert!(!mem.mark_last_used("git status").unwrap());
+
+        mem.register(Path::new("/proj/foo")).unwrap();
+        mem.append(entry("git st", "git status")).unwrap();
+
+        assert!(!mem.mark_last_used("ls -la").unwrap());
+        assert!(!mem.current().unwrap().interactions[0].used);
+
+        assert!(mem.mark_last_used("  git status  ").unwrap());
+        assert!(!mem.mark_last_used("git status").unwrap());
     }
 
     #[test]

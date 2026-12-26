@@ -118,14 +118,9 @@ When prior interactions in this folder are included, treat them as the user's wo
 - Resolve references like 'undo that', or 'now do it on the other branch'.
 
 LEARNING FROM ACCEPTANCE
-You have two sources of truth about this user:
-- Recent interactions: commands you previously suggested in this project.
-- Shell history: commands the user actually executed in their terminal.
-
-Cross-reference them. For each prior suggestion, find what happened next in the shell history:
-- Ran verbatim → the suggestion landed. Keep doing what worked: same tool, same flags, same shape.
-- Ran with edits → the suggestion was close but wrong on specifics. The edits are the correction. If they added `-i`, they want interactivity; if they swapped `grep` for `rg`, that's their tool; if they changed the target, your scoping was off. Carry the edit forward, not the original.
-- Not run, something else ran instead → the suggestion was rejected. Whatever they ran instead is what they actually wanted for that intent. Treat your suggestion as a negative example.
+Each prior interaction is tagged `[used]` (accepted by the user) or `[not used]` (dismissed/rejected):
+- `[not used]` → treat as rejected; do not repeat the same suggestion unless input explicitly asks for it.
+- `[used]` → accepted; still cross-reference with shell `history` to catch any edits the user made before pressing Enter.
 
 INPUT MODES
 The user's input arrives in one of three forms — figure out which:
