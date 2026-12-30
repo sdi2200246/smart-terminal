@@ -212,6 +212,7 @@ fn parse_retry_after(detail: &str) -> Option<Duration> {
     Some(base + Duration::from_millis(750))
 }
 
+#[async_trait::async_trait]
 impl LLMProvider for EvalGroqClient {
     async fn complete(&self, request: AgentRequest<'_>) -> Result<AgentResponse, ProviderError> {
         let prompt_chars = count_request_chars(&request);
@@ -565,7 +566,7 @@ async fn run_single_iteration(
 
     for (step_idx, step) in task.steps.iter().enumerate() {
         let factory = RecordingToolFactory::new(step.fixtures.clone());
-        let runner = ReactLoop::new(client.clone());
+        let runner = ReactLoop::new(std::sync::Arc::new(client.clone()));
 
         let prediction = if let Some(err_content) = &step.fixtures.last_error {
             let _env_guard = env_lock().lock().await;

@@ -8,7 +8,7 @@ pub async fn run(args: NextCmdArgs, config: &RuntimeConfig) {
     let shell_env = ShellEnv::gather_for(&config.cwd);
 
     let provider = GroqClient::pooled();
-    let runner = ReactLoop::new_with_policy(provider, ToolPermissionMode::Allow.to_policy());
+    let runner = ReactLoop::new_with_policy(std::sync::Arc::new(provider), ToolPermissionMode::Allow.to_policy());
 
     let prediction = {
         let mut workflow = NextCmd::new(runner, &mut memory, CliToolProvider)

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::agent::{AgentBuilder, NextCommand, ReactLoop};
-use crate::core::{Capability, Conversation, Interaction, LLMProvider, Memory, Model, ModelName};
+use crate::core::{Capability, Conversation, Interaction, Memory, Model, ModelName};
 use crate::utils::FlatSchema;
 use serde::Serialize;
 
@@ -10,15 +10,15 @@ pub trait NextCmdToolFactory {
     fn cmd_predictor_tools(&self) -> Vec<Box<dyn Capability>>;
 }
 
-pub struct NextCmd<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> {
-    runner: ReactLoop<P>,
+pub struct NextCmd<'a, M: Memory, F: NextCmdToolFactory> {
+    runner: ReactLoop,
     memory: &'a mut M,
     factory: F,
     user_preferences: Option<String>,
 }
 
-impl<'a, P: LLMProvider + Clone, M: Memory, F: NextCmdToolFactory> NextCmd<'a, P, M, F> {
-    pub fn new(runner: ReactLoop<P>, memory: &'a mut M, factory: F) -> Self {
+impl<'a, M: Memory, F: NextCmdToolFactory> NextCmd<'a, M, F> {
+    pub fn new(runner: ReactLoop, memory: &'a mut M, factory: F) -> Self {
         Self {
             runner,
             memory,
@@ -112,7 +112,7 @@ mod tests {
     use super::*;
     use crate::core::{
         AgentRequest, AgentResponse, AgentToolCall, ConversationEvent, CoreAgentSession,
-        ProviderError,
+        ProviderError,LLMProvider
     };
     use crate::persistence::NextCmdMemory;
     use serde_json::{Value, json};
@@ -148,6 +148,7 @@ mod tests {
         }
     }
 
+    #[async_trait::async_trait]
     impl LLMProvider for MockProvider {
         async fn complete(
             &self,
@@ -204,7 +205,7 @@ mod tests {
         let mut memory = NextCmdMemory::new(tmp.path());
 
         let (provider, _captured) = MockProvider::new("ls -la");
-        let runner = ReactLoop::new(provider);
+        let runner = ReactLoop::new(std::sync::Arc::new(provider));
 
         let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
         let result = workflow.run("list files", cwd, &context).await;
@@ -225,7 +226,7 @@ mod tests {
         memory.register(cwd).unwrap();
 
         let (provider, _) = MockProvider::new("git status");
-        let runner = ReactLoop::new(provider);
+        let runner = ReactLoop::new(std::sync::Arc::new(provider));
 
         {
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
@@ -253,7 +254,7 @@ mod tests {
             .unwrap();
 
         let (provider, captured) = MockProvider::new("git diff");
-        let runner = ReactLoop::new(provider);
+        let runner = ReactLoop::new(std::sync::Arc::new(provider));
 
         {
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
@@ -286,7 +287,7 @@ mod tests {
             let mut memory = NextCmdMemory::new(&memory_root);
             memory.register(cwd).unwrap();
             let (provider, _) = MockProvider::new("ls");
-            let runner = ReactLoop::new(provider);
+            let runner = ReactLoop::new(std::sync::Arc::new(provider));
 
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
             workflow.run("show files", cwd, &context).await;
@@ -302,6 +303,7 @@ mod tests {
     #[derive(Clone)]
     struct FailingProvider;
 
+    #[async_trait::async_trait]
     impl LLMProvider for FailingProvider {
         async fn complete(
             &self,
@@ -329,7 +331,7 @@ mod tests {
         let context = serde_json::json!({"cwd": cwd});
         memory.register(cwd).unwrap();
 
-        let runner = ReactLoop::new(FailingProvider);
+        let runner = ReactLoop::new(std::sync::Arc::new(FailingProvider));
         let result = {
             let mut workflow = NextCmd::new(runner, &mut memory, MockToolFactory);
             workflow.run("git status", cwd, &context).await

@@ -121,6 +121,7 @@ impl Default for OpenRouterClient {
     }
 }
 
+#[async_trait::async_trait]
 impl LLMProvider for OpenRouterClient {
     async fn complete(&self, request: AgentRequest<'_>) -> Result<AgentResponse, ProviderError> {
         self.inner.run_complete(&request).await

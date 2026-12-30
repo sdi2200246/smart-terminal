@@ -33,3 +33,4 @@ indicatif = "0.17"
 uuid = { version = "1", features = ["v4"] }
 ratatui = "0.30.2"
 crossterm = "0.29.0"
+async-trait = "0.1"

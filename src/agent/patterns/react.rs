@@ -10,19 +10,20 @@ use crate::utils::FlatSchema;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(Clone)]
-pub struct ReactLoop<P: LLMProvider> {
-    provider: P,
+pub struct ReactLoop {
+    provider: Arc<dyn LLMProvider>,
     tool_engine: ToolExecutionEngine,
 }
 
-impl<P: LLMProvider> ReactLoop<P> {
-    pub fn new(provider: P) -> Self {
+impl ReactLoop {
+    pub fn new(provider: Arc<dyn LLMProvider>) -> Self {
         Self::new_with_policy(provider, ToolExecutionPolicy::default())
     }
 
-    pub fn new_with_policy(provider: P, policy: ToolExecutionPolicy) -> Self {
+    pub fn new_with_policy(provider: Arc<dyn LLMProvider>, policy: ToolExecutionPolicy) -> Self {
         ReactLoop {
             provider,
             tool_engine: ToolExecutionEngine::new_with_policy(policy),
@@ -201,6 +202,7 @@ mod tests {
     #[derive(Clone)]
     struct StructuredCallTracker(Arc<AtomicBool>);
 
+    #[async_trait::async_trait]
     impl LLMProvider for StructuredCallTracker {
         async fn complete(
             &self,
@@ -234,7 +236,7 @@ mod tests {
     async fn structured_output_does_not_clear_live_session_history() {
         let structured_session_had_tools = Arc::new(AtomicBool::new(false));
         let provider = StructuredCallTracker(structured_session_had_tools.clone());
-        let mut runner = ReactLoop::new(provider);
+        let mut runner = ReactLoop::new(Arc::new(provider));
 
         let prior = CoreAgentSession {
             events: vec![
@@ -277,6 +279,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct StopBeforeScratchpad(Arc<AtomicUsize>);
 
+    #[async_trait::async_trait]
     impl LLMProvider for StopBeforeScratchpad {
         async fn complete(
             &self,
@@ -308,7 +311,7 @@ mod tests {
     async fn structured_stop_is_not_gated_by_scratchpad_updates() {
         let provider = StopBeforeScratchpad::default();
         let calls = provider.0.clone();
-        let mut runner = ReactLoop::new(provider);
+        let mut runner = ReactLoop::new(Arc::new(provider));
         let mut agent = AgentBuilder::base("test", Model::with_default_temp(ModelName::GptOss120B))
             .with_signals(vec![Box::new(UpdateScratchpadSignal)])
             .with_user_prompt("request")
@@ -323,6 +326,7 @@ mod tests {
     #[derive(Clone)]
     struct FinalAnswerSignalProvider;
 
+    #[async_trait::async_trait]
     impl LLMProvider for FinalAnswerSignalProvider {
         async fn complete(
             &self,
@@ -349,7 +353,7 @@ mod tests {
 
     #[tokio::test]
     async fn final_answer_signal_ends_react_loop_with_value() {
-        let mut runner = ReactLoop::new(FinalAnswerSignalProvider);
+        let mut runner = ReactLoop::new(Arc::new(FinalAnswerSignalProvider));
         let mut agent = AgentBuilder::base("test", Model::with_default_temp(ModelName::GptOss120B))
             .with_signals(vec![Box::new(FinalAnswerSignal::new(NextCommand::schema()))])
             .with_user_prompt("status")
@@ -365,7 +369,8 @@ mod tests {
         use crate::core::RejectedToolCall;
 
         struct RejectedCallProvider;
-        impl LLMProvider for RejectedCallProvider {
+        #[async_trait::async_trait]
+    impl LLMProvider for RejectedCallProvider {
             async fn complete(&self, _req: AgentRequest<'_>) -> Result<AgentResponse, ProviderError> {
                 Err(ProviderError::InvalidToolCall {
                     source: anyhow::anyhow!("rejected"),
@@ -386,7 +391,7 @@ mod tests {
             }
         }
 
-        let mut runner = ReactLoop::new(RejectedCallProvider);
+        let mut runner = ReactLoop::new(Arc::new(RejectedCallProvider));
         let mut agent = AgentBuilder::base("test", Model::with_default_temp(ModelName::GptOss120B))
             .with_user_prompt("status")
             .build();
@@ -418,7 +423,8 @@ mod tests {
     #[tokio::test]
     async fn invalid_tool_call_without_rejected_call_appends_system_fallback() {
         struct UnparseableRejectedProvider;
-        impl LLMProvider for UnparseableRejectedProvider {
+        #[async_trait::async_trait]
+    impl LLMProvider for UnparseableRejectedProvider {
             async fn complete(&self, _req: AgentRequest<'_>) -> Result<AgentResponse, ProviderError> {
                 Err(ProviderError::InvalidToolCall {
                     source: anyhow::anyhow!("unparseable"),
@@ -435,7 +441,7 @@ mod tests {
             }
         }
 
-        let mut runner = ReactLoop::new(UnparseableRejectedProvider);
+        let mut runner = ReactLoop::new(Arc::new(UnparseableRejectedProvider));
         let mut agent = AgentBuilder::base("test", Model::with_default_temp(ModelName::GptOss120B))
             .with_user_prompt("status")
             .build();

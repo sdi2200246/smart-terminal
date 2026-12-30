@@ -109,6 +109,7 @@ impl Default for GoogleClient {
         Self::no_pool()
     }
 }
+#[async_trait::async_trait]
 impl LLMProvider for GoogleClient {
     async fn complete(&self, request: AgentRequest<'_>) -> Result<AgentResponse, ProviderError> {
         self.inner.run_complete(&request).await
