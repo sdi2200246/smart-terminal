@@ -3,7 +3,7 @@ use smart_terminal::agent::{Investigator, Plan, ReactLoop, Report};
 use smart_terminal::cli::ShellEnv;
 use smart_terminal::core::LLMProvider;
 use smart_terminal::persistence::FileInvestigationSessionStore;
-use smart_terminal::providers::{GoogleClient, GroqClient, OpenRouterClient};
+use smart_terminal::providers::{GoogleClient, GroqClient, NvidiaClient, OpenRouterClient};
 use std::path::Path;
 use tempfile::TempDir;
 use tracing_subscriber::EnvFilter;
@@ -23,7 +23,7 @@ fn init_test_tracing() {
 }
 
 // Accepts any LLMProvider so we can inject Groq or Google dynamically
-async fn run_case<P: LLMProvider + Clone>(
+async fn run_case<P: LLMProvider + Clone + 'static>(
     label: &str,
     question: &str,
     provider: P,
@@ -35,7 +35,7 @@ async fn run_case<P: LLMProvider + Clone>(
     let store = FileInvestigationSessionStore::new(tmp.path());
     let cwd = Path::new(".");
     let shell_env = ShellEnv::gather_for(cwd);
-    let runner = ReactLoop::new(provider);
+    let runner = ReactLoop::new(std::sync::Arc::new(provider));
     let mut workflow = Investigator::new(runner, &store, TestToolProvider);
 
     let (plan, report) = workflow
@@ -83,4 +83,12 @@ async fn project_overview_openrouter() {
     let question = "read project structure and explain the main features of the project";
     let provider = OpenRouterClient::pooled();
     let (_plan, _report) = run_case("overview_openrouter", question, provider).await;
+}
+
+#[tokio::test]
+#[ignore = "requires NVIDIA_API_KEY"]
+async fn project_overview_nvidia() {
+    let question = "read project structure and explain the main features of the project";
+    let provider = NvidiaClient::pooled();
+    let (_plan, _report) = run_case("overview_nvidia", question, provider).await;
 }

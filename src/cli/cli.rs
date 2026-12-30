@@ -107,11 +107,25 @@ pub enum MemoryAction {
     },
 }
 
+#[derive(Copy, Clone, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub enum CliProvider {
+    Nvidia,
+    Google,
+    Groq,
+    Openrouter,
+}
+
 #[derive(Args)]
 pub struct InvestigateArgs {
     /// Investigate once without loading or changing the project's main session
     #[arg(long)]
     pub one_off: bool,
+    /// Enable planning phase before executing the investigation
+    #[arg(long, default_value_t = false)]
+    pub p: bool,
+    /// LLM provider to use for the investigation
+    #[arg(long, value_enum, default_value_t = CliProvider::Nvidia)]
+    pub provider: CliProvider,
     /// Default permission mode for mutating tool calls during this run.
     #[arg(long = "perms", value_enum, default_value_t = CliPermissionMode::Manual)]
     pub tool_permission: CliPermissionMode,
@@ -158,6 +172,8 @@ mod tests {
             cli.command,
             Commands::Investigate(InvestigateArgs {
                 one_off: true,
+                p: false,
+                provider: CliProvider::Nvidia,
                 tool_permission: CliPermissionMode::Auto,
                 question: Some(question),
                 action: None,
@@ -198,6 +214,28 @@ mod tests {
                 action: None,
                 ..
             }) if question == "question"
+        ));
+    }
+
+    #[test]
+    fn parses_investigate_plan_and_provider_flags() {
+        let cli = Cli::try_parse_from([
+            "agent",
+            "investigate",
+            "--p",
+            "--provider",
+            "google",
+            "why did it fail",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Investigate(InvestigateArgs {
+                p: true,
+                provider: CliProvider::Google,
+                question: Some(question),
+                ..
+            }) if question == "why did it fail"
         ));
     }
 

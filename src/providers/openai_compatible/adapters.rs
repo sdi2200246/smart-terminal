@@ -110,6 +110,7 @@ pub fn build_openai_request(request: &AgentRequest<'_>, model: impl Into<String>
         tools,
         temperature: request.model.get_temp(),
         tool_choice: None,
+        parallel_tool_calls: None,
         response_format: None,
     }
 }
@@ -131,6 +132,7 @@ pub fn build_openai_structured_request(
         temperature: 0.1,
         tools: vec![],
         tool_choice: None,
+        parallel_tool_calls: None,
         response_format: Some(ResponseFormat::json_schema("output", schema)),
     }
 }

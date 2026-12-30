@@ -3,7 +3,7 @@ use smart_terminal::agent::{NextCmd, NextCommand, ReactLoop};
 use smart_terminal::cli::ShellEnv;
 use smart_terminal::core::{Interaction, LLMProvider, Memory};
 use smart_terminal::persistence::NextCmdMemory;
-use smart_terminal::providers::{GoogleClient, GroqClient, OpenRouterClient};
+use smart_terminal::providers::{GoogleClient, GroqClient, NvidiaClient, OpenRouterClient};
 use std::env;
 use tempfile::TempDir;
 use tracing_subscriber::EnvFilter;
@@ -21,7 +21,7 @@ fn init_test_tracing() {
         .try_init()
         .ok();
 }
-async fn run_case<P: LLMProvider + Clone>(label: &str, input: &str, provider: P) -> NextCommand {
+async fn run_case<P: LLMProvider + Clone + 'static>(label: &str, input: &str, provider: P) -> NextCommand {
     init_test_tracing();
     dotenv::dotenv().ok();
 
@@ -31,7 +31,7 @@ async fn run_case<P: LLMProvider + Clone>(label: &str, input: &str, provider: P)
     let shell_env = ShellEnv::gather_for(&cwd);
     memory.register(&cwd).expect("register cwd");
 
-    let runner = ReactLoop::new(provider);
+    let runner = ReactLoop::new(std::sync::Arc::new(provider));
 
     let prediction = {
         let mut workflow = NextCmd::new(runner, &mut memory, TestToolProvider);
@@ -56,7 +56,7 @@ async fn run_case<P: LLMProvider + Clone>(label: &str, input: &str, provider: P)
     prediction
 }
 
-async fn run_case_with_history<P: LLMProvider + Clone>(
+async fn run_case_with_history<P: LLMProvider + Clone + 'static>(
     label: &str,
     seeded: &[(&str, &str)],
     input: &str,
@@ -82,7 +82,7 @@ async fn run_case_with_history<P: LLMProvider + Clone>(
             .expect("seed");
     }
 
-    let runner = ReactLoop::new(provider);
+    let runner = ReactLoop::new(std::sync::Arc::new(provider));
 
     let prediction = {
         let mut workflow = NextCmd::new(runner, &mut memory, TestToolProvider);
@@ -211,6 +211,34 @@ async fn reads_last_error_push_upstream_google() {
         &[("push my changes", "git push")],
         "it failed",
         GoogleClient::pooled(),
+    )
+    .await;
+
+    let cmd = pred.cmd.to_lowercase();
+    assert!(cmd.contains("set-upstream") || cmd.contains("-u "));
+}
+
+#[tokio::test]
+#[ignore = "requires NVIDIA_API_KEY"]
+async fn reads_last_error_push_upstream_nvidia() {
+    let err_file = tempfile::NamedTempFile::new().expect("err file");
+    std::fs::write(
+        err_file.path(),
+        "fatal: The current branch feature/token-usage has no upstream branch.\n\
+         To push the current branch and set the remote as upstream, use\n\n\
+         \tgit push --set-upstream origin feature/token-usage\n",
+    )
+    .expect("write err");
+
+    unsafe {
+        env::set_var("ERR_LAST", err_file.path());
+    }
+
+    let pred = run_case_with_history(
+        "last_error_push_upstream_nvidia",
+        &[("push my changes", "git push")],
+        "it failed",
+        NvidiaClient::pooled(),
     )
     .await;
 

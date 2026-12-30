@@ -25,6 +25,69 @@ pub struct Choice {
     pub message: Message,
 }
 
+impl TryFrom<OpenAiResponse> for Vec<LlmToolCall> {
+    type Error = OpenAiError;
+
+    fn try_from(value: OpenAiResponse) -> Result<Self, Self::Error> {
+        let choice =
+            value
+                .choices
+                .into_iter()
+                .next()
+                .ok_or_else(|| OpenAiError::UnexpectedOutput {
+                    body: "No choices in response".to_string(),
+                })?;
+
+        if choice.finish_reason == Some("stop".to_string()) {
+            let conclusion = choice
+                .message
+                .content
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| OpenAiError::UnexpectedOutput {
+                    body: "Model stopped without producing a conclusion. Expected non-empty content alongside finish_reason=stop.".to_string(),
+                })?;
+
+            return Ok(vec![LlmToolCall {
+                name: "stop".into(),
+                id: "".into(),
+                args: Value::String(conclusion),
+            }]);
+        }
+
+        if choice.message.tool_calls.is_empty() {
+            return Err(OpenAiError::UnexpectedOutput {
+                body: "Expected a tool call but none were found.".to_string(),
+            });
+        }
+
+        choice
+            .message
+            .tool_calls
+            .into_iter()
+            .map(|tool| {
+                let args_str =
+                    tool.function
+                        .arguments
+                        .ok_or_else(|| OpenAiError::UnexpectedOutput {
+                            body: "No arguments were found in the tool call.".to_string(),
+                        })?;
+
+                let parsed_args: Value =
+                    serde_json::from_str(&args_str).map_err(|e| OpenAiError::InvalidToolCall {
+                        body: e.to_string(),
+                        rejected_call: None,
+                    })?;
+
+                Ok(LlmToolCall {
+                    name: tool.function.name,
+                    id: tool.id,
+                    args: parsed_args,
+                })
+            })
+            .collect()
+    }
+}
+
 impl TryFrom<OpenAiResponse> for LlmToolCall {
     type Error = OpenAiError;
 

@@ -344,6 +344,8 @@ fn wrap_styled_lines(lines: Vec<Line<'static>>, max_width: usize) -> Vec<Line<'s
     out
 }
 
+
+
 fn find_wrap_split(text: &str, max_chars: usize) -> usize {
     let prefix: String = text.chars().take(max_chars).collect();
     if let Some(space_byte_idx) = prefix.rfind(' ') {
@@ -402,6 +404,8 @@ pub(crate) fn buffer_to_ansi(buffer: &Buffer) -> String {
 
     out
 }
+
+
 
 fn style_to_ansi(fg: Color, bg: Color, modifier: Modifier) -> String {
     let mut codes: Vec<String> = Vec::new();
@@ -465,12 +469,45 @@ fn summarize_args(args: &Value) -> String {
     match args {
         Value::Object(map) if !map.is_empty() => map
             .iter()
-            .map(|(k, v)| format!("{k}: {}", truncate(&render_value(v), 60)))
+            .map(|(k, v)| format!("{k}: {}", shorten_paths(&render_value(v))))
             .collect::<Vec<_>>()
             .join(", "),
         _ => String::new(),
     }
 }
+
+fn shorten_paths(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.char_indices().peekable();
+
+    while let Some((i, ch)) = chars.next() {
+        if ch == '/' && (i == 0 || matches!(s[..i].chars().last(), Some(' ' | '"' | '\'' | '=' | ':'))) {
+            let start = i;
+            let mut end = i + ch.len_utf8();
+            while let Some(&(j, next_ch)) = chars.peek() {
+                if next_ch.is_whitespace() || matches!(next_ch, '"' | '\'' | ';' | '&' | '|' | ')') {
+                    break;
+                }
+                end = j + next_ch.len_utf8();
+                chars.next();
+            }
+            let path = &s[start..end];
+            let segments: Vec<&str> = path.split('/').filter(|seg| !seg.is_empty()).collect();
+            if segments.len() >= 3 {
+                out.push_str("…/");
+                out.push_str(segments[segments.len() - 1]);
+            } else {
+                out.push_str(path);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+
+    out
+}
+
+
 
 fn render_value(v: &Value) -> String {
     match v {
@@ -479,12 +516,4 @@ fn render_value(v: &Value) -> String {
     }
 }
 
-pub(super) fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max - 1).collect();
-        out.push('…');
-        out
-    }
-}
+
