@@ -80,7 +80,7 @@ impl<'a, S: InvestigationSessionStore, F: InvestigatorToolFactory>
     ) -> Result<(Plan, Report, InvestigationSession), AgentError> {
         let question = question.into();
 
-        let (plan, user_prompt, mut planner_agent_opt) = if self.planning {
+        let (plan, user_prompt, planner_agent_opt) = if self.planning {
             let mut planner_agent = AgentBuilder::planner(
                 Model::with_default_temp(ModelName::GptOss120B),
                 self.factory.planner_tools(),
