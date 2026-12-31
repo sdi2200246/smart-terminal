@@ -158,6 +158,7 @@ impl Default for GroqClient {
     }
 }
 
+#[async_trait::async_trait]
 impl LLMProvider for GroqClient {
     async fn complete(&self, request: AgentRequest<'_>) -> Result<AgentResponse, ProviderError> {
         self.inner.run_complete(&request).await

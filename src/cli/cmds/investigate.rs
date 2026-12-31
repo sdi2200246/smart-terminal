@@ -10,7 +10,8 @@ use crate::cli::{
 };
 use crate::core::InvestigationSessionStore;
 use crate::persistence::FileInvestigationSessionStore;
-use crate::providers::GoogleClient;
+use crate::cli::cli::CliProvider;
+use crate::providers::{GoogleClient, GroqClient, NvidiaClient, OpenRouterClient};
 use tokio::sync::mpsc::UnboundedSender;
 
 enum RunError {
@@ -50,6 +51,8 @@ pub async fn run(args: InvestigateArgs, config: &RuntimeConfig) {
         &shell_env,
         &store,
         args.one_off,
+        args.p,
+        args.provider,
         args.tool_permission.into(),
     )
     .await;
@@ -73,12 +76,15 @@ pub async fn run(args: InvestigateArgs, config: &RuntimeConfig) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_workflow(
     question: &str,
     cwd: &Path,
     shell_env: &ShellEnv,
     store: &FileInvestigationSessionStore,
     one_off: bool,
+    plan: bool,
+    provider_choice: CliProvider,
     permission_mode: ToolPermissionMode,
 ) -> Result<Option<(Plan, Report)>, RunError> {
     let (presenter, tx) = Presenter::new();
@@ -89,6 +95,8 @@ async fn run_workflow(
         shell_env,
         store,
         one_off,
+        plan,
+        provider_choice,
         tx.clone(),
         permission_mode,
     )
@@ -102,18 +110,28 @@ async fn run_workflow(
     outcome
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn invoke_workflow(
     question: &str,
     cwd: &Path,
     shell_env: &ShellEnv,
     store: &FileInvestigationSessionStore,
     one_off: bool,
+    plan: bool,
+    provider_choice: CliProvider,
     tx: UnboundedSender<AgentEvent>,
     permission_mode: ToolPermissionMode,
 ) -> Result<Option<(Plan, Report)>, RunError> {
-    let provider = GoogleClient::pooled();
+    let provider: std::sync::Arc<dyn crate::core::LLMProvider> = match provider_choice {
+        CliProvider::Nvidia => std::sync::Arc::new(NvidiaClient::pooled()),
+        CliProvider::Google => std::sync::Arc::new(GoogleClient::pooled()),
+        CliProvider::Groq => std::sync::Arc::new(GroqClient::pooled()),
+        CliProvider::Openrouter => std::sync::Arc::new(OpenRouterClient::pooled()),
+    };
     let runner = ReactLoop::new_with_policy(provider, permission_mode.to_policy());
-    let mut workflow = Investigator::new(runner, store, CliToolProvider).with_events_streaming(tx);
+    let mut workflow = Investigator::new(runner, store, CliToolProvider)
+        .with_planning(plan)
+        .with_events_streaming(tx);
     let run = async {
         if one_off {
             workflow.run_one_off(question, shell_env).await
@@ -130,6 +148,8 @@ async fn invoke_workflow(
         }
     }
 }
+
+
 
 fn present_result(report: &Report, suggestion_dir: Option<&Path>) {
     let handed_to_shell = suggestion_dir

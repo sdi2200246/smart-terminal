@@ -94,7 +94,7 @@ impl AgentBuilder {
             .with_signals(vec![Box::new(
                 FinalAnswerSignal::new(output_schema)
                     .with_name("json")
-                    .with_description("Submit the final structured result and end the run."),
+                    .with_description("Stops the loop and returns your structurred asnwer to the user"),
             )])
     }
 

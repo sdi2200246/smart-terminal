@@ -14,6 +14,8 @@ pub struct OpenAiRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub parallel_tool_calls: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub response_format: Option<ResponseFormat>,
 }
 
@@ -40,6 +42,7 @@ impl OpenAiRequest {
             temperature: 0.1,
             tools: vec![],
             tool_choice: None,
+            parallel_tool_calls: None,
             response_format: Some(ResponseFormat::json_schema("output", schema)),
         }
     }
