@@ -51,6 +51,8 @@ pub async fn run(args: InvestigateArgs, config: &RuntimeConfig) {
         &shell_env,
         &store,
         args.one_off,
+        args.p,
+        args.provider,
         args.tool_permission.into(),
     )
     .await;
@@ -74,12 +76,15 @@ pub async fn run(args: InvestigateArgs, config: &RuntimeConfig) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_workflow(
     question: &str,
     cwd: &Path,
     shell_env: &ShellEnv,
     store: &FileInvestigationSessionStore,
     one_off: bool,
+    plan: bool,
+    provider_choice: CliProvider,
     permission_mode: ToolPermissionMode,
 ) -> Result<Option<(Plan, Report)>, RunError> {
     let (presenter, tx) = Presenter::new();
@@ -90,8 +95,8 @@ async fn run_workflow(
         shell_env,
         store,
         one_off,
-        false,
-        CliProvider::Nvidia,
+        plan,
+        provider_choice,
         tx.clone(),
         permission_mode,
     )
