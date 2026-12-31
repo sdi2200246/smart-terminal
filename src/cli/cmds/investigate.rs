@@ -127,12 +127,21 @@ async fn invoke_workflow(
     let mut workflow = Investigator::new(runner, store, CliToolProvider)
         .with_planning(plan)
         .with_events_streaming(tx);
-    let result = if one_off {
-        workflow.run_one_off(question, shell_env).await
-    } else {
-        workflow.run(question, cwd, shell_env).await
+    let run = async {
+        if one_off {
+            workflow.run_one_off(question, shell_env).await
+        } else {
+            workflow.run(question, cwd, shell_env).await
+        }
     };
-    result.map(Some).map_err(RunError::Agent)
+    tokio::select! {
+        result = run => {
+            result.map(Some).map_err(RunError::Agent)
+        }
+        signal = tokio::signal::ctrl_c() => {
+            signal.map(|()| None).map_err(RunError::CtrlC)
+        }
+    }
 }
 
 
