@@ -122,7 +122,7 @@ mod tests {
         assert!(
             executor
                 .system_prompt()
-                .contains("Before calling `final_answer`, you MUST call `update_scratchpad`")
+                .contains("Before returning your answer to the user, you MUST call `update_scratchpad`")
         );
         assert!(executor.system_prompt().contains("complete updated state"));
         assert!(

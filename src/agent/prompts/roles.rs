@@ -131,10 +131,10 @@ The user's input arrives in one of three forms — figure out which:
 When predicting from an empty buffer, do not repeat the last suggestion in this project's interaction history unless recent shell history or input indicates re-running it.
 "####;
 const CMD_PREDICTOR_TOOLUSE: &str = r####"
-Before returning your answer to the user , evaluate the user's intent against the descriptions and guidance of your other available tools. Call any matching tool first to gather context; if none applies, call the tool respocible for returning your answer to the user directly.
+Before returning your answer, evaluate the user's intent against the descriptions and guidance of your available tools. Call any matching tool first to gather context; if none applies, call the completion tool directly.
 "####;
 const CMD_PREDICTOR_COMPLETION: &str = r####"
-When you have completed the task, call the tool responcible for exiting once with the complete result in the required output shape. Do not call more tools after submitting this tool.
+When you have completed the task, call the completion tool once with the complete result in the required output shape. Do not call more tools after submitting it.
 "####;
 const CMD_PREDICTOR_CONTEXT: &str = r####"
 Use the supplied shell, OS, installed shell tools, current directory and its contents, and recent history to choose an appropriate command.
@@ -257,15 +257,19 @@ mod tests {
                 assert!(!part.content.contains("Available tools:"));
                 assert!(!part.content.contains("update_scratchpad"));
                 assert!(!part.content.contains("read_last_error"));
+                assert!(!part.content.contains("`final_answer`"));
+                assert!(!part.content.contains("`json`"));
             }
         }
     }
 
     #[test]
-    fn command_predictor_uses_json_as_its_completion_tool() {
+    fn command_predictor_does_not_hardcode_completion_tool_name() {
         let prompt = super::super::builder::SystemPromptBuilder::new(CMD_PREDICTOR_PROMPT).build();
 
         assert!(!prompt.contains("answer without a tool call"));
-        assert!(prompt.contains("call `json`"));
+        assert!(!prompt.contains("call `json`"));
+        assert!(!prompt.contains("call `final_answer`"));
+        assert!(prompt.contains("completion tool"));
     }
 }

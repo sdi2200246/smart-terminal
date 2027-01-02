@@ -8,7 +8,7 @@ If a tool call depends on information from another tool, wait for that result be
 "####;
 
 pub const FINAL_ANSWER_TOOL: &str = r####"
-When you have completed the task, call `final_answer` once with the complete result in the required output shape. Do not call more tools after submitting the final answer.
+When you have completed the task, call the completion tool once with the complete result in the required output shape. Do not answer in plain text without calling it..
 "####;
 
 pub const STRUCTURING_SYSTEM_PROMPT: &str =
@@ -25,7 +25,7 @@ The `Context:` system message may include:
 Treat provided context values as ground truth. Use only the fields present in the context.
 "####;
 
-pub const FINAL_ANSWER_DESCRIPTION: &str = "Submits the final_answer to the user  Use this tool when you have successfully gathered all required information and are ready answer to the user.";
+pub const FINAL_ANSWER_DESCRIPTION: &str = "Submits the final answer to the user. Use this tool when you have gathered all required information and are ready to finish.";
 
 pub fn format_user_preferences(preferences: &str) -> String {
     format!(
@@ -72,8 +72,10 @@ mod tests {
     }
 
     #[test]
-    fn shared_completion_policy_uses_the_runtime_final_answer_tool() {
-        assert!(FINAL_ANSWER_TOOL.contains("call `final_answer` once"));
+    fn shared_completion_policy_does_not_hardcode_completion_tool_name() {
+        assert!(!FINAL_ANSWER_TOOL.contains("`final_answer`"));
+        assert!(!FINAL_ANSWER_TOOL.contains("`json`"));
+        assert!(FINAL_ANSWER_TOOL.contains("call the completion tool once"));
         assert!(FINAL_ANSWER_TOOL.contains("required output shape"));
     }
 
