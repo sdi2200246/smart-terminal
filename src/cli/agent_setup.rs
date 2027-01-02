@@ -1,6 +1,6 @@
 use crate::agent::{InvestigatorToolFactory, NextCmdToolFactory};
 use crate::core::Capability;
-use crate::tools::{Bash, GitDiffStaged, ReadDir, ReadFile, ReadLastError};
+use crate::tools::{Bash, GitDiffStaged, ReadDir, ReadFile, ReadLastError , ShellAliases};
 
 pub struct CliToolProvider;
 
@@ -19,6 +19,7 @@ impl NextCmdToolFactory for CliToolProvider {
         vec![
             Box::new(GitDiffStaged),
             Box::new(ReadLastError),
+            Box::new(ShellAliases)
         ]
     }
 }

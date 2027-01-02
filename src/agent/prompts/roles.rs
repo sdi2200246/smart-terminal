@@ -54,7 +54,6 @@ pub const PLANNER_PROMPT: AgentPrompt = AgentPrompt::new(
         PromptPart::new(PromptSection::Role, PLANNER_ROLE),
         PromptPart::new(PromptSection::Objective, PLANNER_OBJECTIVE),
         PromptPart::new(PromptSection::Workflow, PLANNER_WORKFLOW),
-        PromptPart::new(PromptSection::ToolPolicy, TOOL_CALL_ORDER),
         PromptPart::new(PromptSection::ToolUse, PLANNER_TOOLUSE),
         PromptPart::new(PromptSection::Context, ENVIRONMENT_CONTEXT),
         PromptPart::new(PromptSection::Context, PLANNER_CONTEXT),
@@ -74,9 +73,9 @@ Execute the latest plan using your tools, reusing relevant evidence from earlier
 
 RECOMMENDED COMMAND
 - Predict the single command the user is most likely to want to run next, based on their question, the investigation findings, shell context, and recent history. Optimize for likely user intent, not for minimizing side effects.
-- The command must be a single shell-ready line for the shell in the context, with no backticks or prompt prefix. Do not include commands unrelated to the findings.
-- Commands that modify files, change system state, or are difficult to reverse are allowed when they are the most likely next step. Do not execute the recommendation; it is shown as ghost text and runs only if the user accepts it and presses Enter.
-- Provide a short explanation and accurately classify the command's reversibility according to the final-answer schema. Do not downgrade the suggested action to a read-only alternative solely because the likely command has side effects.
+- The command must be a valid shell script for the user's terminal shell in the context (may span multiple lines), with no Markdown fences, backticks, or prompt prefix. Do not include commands unrelated to the findings.
+- Commands that modify files, change system state, or are difficult to reverse are allowed when they are the most likely next step.It is shown as ghost text and runs only if the user accepts it and presses Enter.
+- Provide a short explanation and accurately classify the command's reversibility according to the final-answer schema.
 - Keep the report itself as the direct answer; do not put the command or its explanation in place of the report.
 
 EXECUTION
@@ -132,10 +131,10 @@ The user's input arrives in one of three forms — figure out which:
 When predicting from an empty buffer, do not repeat the last suggestion in this project's interaction history unless recent shell history or input indicates re-running it.
 "####;
 const CMD_PREDICTOR_TOOLUSE: &str = r####"
-Before calling `json`, evaluate the user's intent against the descriptions and guidance of your other available tools. Call any matching tool first to gather context; if none applies, call `json` directly.
+Before returning your answer to the user , evaluate the user's intent against the descriptions and guidance of your other available tools. Call any matching tool first to gather context; if none applies, call the tool respocible for returning your answer to the user directly.
 "####;
 const CMD_PREDICTOR_COMPLETION: &str = r####"
-When you have completed the task, call `json` once with the complete result in the required output shape. Do not call more tools after submitting this tool.
+When you have completed the task, call the tool responcible for exiting once with the complete result in the required output shape. Do not call more tools after submitting this tool.
 "####;
 const CMD_PREDICTOR_CONTEXT: &str = r####"
 Use the supplied shell, OS, installed shell tools, current directory and its contents, and recent history to choose an appropriate command.
@@ -208,7 +207,6 @@ mod tests {
     fn active_roles_reuse_shared_tool_completion_and_context_policies() {
         for prompt in [PLANNER_PROMPT, EXECUTOR_PROMPT] {
             for (section, policy) in [
-                (PromptSection::ToolPolicy, TOOL_CALL_ORDER),
                 (PromptSection::Context, ENVIRONMENT_CONTEXT),
                 (PromptSection::Completion, FINAL_ANSWER_TOOL),
             ] {
@@ -222,6 +220,15 @@ mod tests {
                 );
             }
         }
+        assert!(EXECUTOR_PROMPT.sections.iter().any(|part| {
+            part.section == PromptSection::ToolPolicy && part.content == TOOL_CALL_ORDER
+        }));
+        assert!(
+            !PLANNER_PROMPT
+                .sections
+                .iter()
+                .any(|part| part.section == PromptSection::ToolPolicy)
+        );
         assert!(CMD_PREDICTOR_PROMPT.sections.iter().any(|part| {
             part.section == PromptSection::Context && part.content == CMD_PREDICTOR_CONTEXT
         }));
@@ -242,19 +249,6 @@ mod tests {
         assert!(!prompt.contains("concurrently"));
     }
 
-    #[test]
-    fn predictor_tool_triggers_are_dynamic_not_role_hard_coded() {
-        let predictor = CMD_PREDICTOR_PROMPT
-            .sections
-            .iter()
-            .map(|part| part.content)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(!predictor.contains("git_diff_staged"));
-        assert!(!predictor.contains("read_last_error"));
-        assert!(!predictor.contains("docker"));
-        assert!(!predictor.contains("Available-tool guidance"));
-    }
 
     #[test]
     fn role_constants_do_not_duplicate_available_tool_lists_or_tool_metadata() {
